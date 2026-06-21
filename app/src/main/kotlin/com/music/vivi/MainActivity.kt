@@ -186,6 +186,7 @@ import com.music.vivi.ui.player.BottomSheetPlayer
 import com.music.vivi.ui.screens.Screens
 import com.music.vivi.ui.screens.SettingDialoge
 import com.music.vivi.ui.screens.navigationBuilder
+import com.music.vivi.ui.screens.InitialLoadingScreen
 import com.music.vivi.ui.screens.settings.DarkMode
 import com.music.vivi.ui.screens.settings.NavigationTab
 import com.music.vivi.ui.theme.ColorSaver
@@ -224,6 +225,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val ACTION_SEARCH = "com.music.vivi.action.SEARCH"
         private const val ACTION_LIBRARY = "com.music.vivi.action.LIBRARY"
+        private var isColdBootComplete = false
     }
 
     @Inject
@@ -526,9 +528,22 @@ class MainActivity : ComponentActivity() {
 
                 val navController = rememberNavController()
                 val homeViewModel: HomeViewModel = hiltViewModel()
-                // Pre-warm HistoryViewModel at Activity scope so history data loads
-                // in background immediately — zero lag when user taps the history icon
-                hiltViewModel<HistoryViewModel>()
+
+                val homeViewModelLoading by homeViewModel.isLoading.collectAsState()
+                var showLoadingScreen by remember {
+                    mutableStateOf(!isColdBootComplete)
+                }
+
+                LaunchedEffect(homeViewModelLoading) {
+                    if (!homeViewModelLoading) {
+                        if (showLoadingScreen) {
+                            delay(800L) // smooth breathing room for the animation transition
+                            showLoadingScreen = false
+                            isColdBootComplete = true
+                        }
+                    }
+                }
+
                 val accountImageUrl by homeViewModel.accountImageUrl.collectAsState()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val (previousTab, setPreviousTab) = rememberSaveable { mutableStateOf("home") }
@@ -1182,6 +1197,14 @@ class MainActivity : ComponentActivity() {
                             homeViewModel = homeViewModel
                         )
                     }
+                }
+
+                AnimatedVisibility(
+                    visible = showLoadingScreen,
+                    enter = fadeIn(),
+                    exit = fadeOut(animationSpec = tween(500))
+                ) {
+                    InitialLoadingScreen(pureBlack = pureBlack)
                 }
             }
         }

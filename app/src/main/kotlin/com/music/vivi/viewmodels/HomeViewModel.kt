@@ -441,22 +441,46 @@ class HomeViewModel @Inject constructor(
      * Phase 1: Reads all local DB data and immediately drops the loading indicator.
      * Guarantees the UI shows real content before any network call is made.
      */
-    private suspend fun loadLocalDataPhase() {
+    private suspend fun loadLocalDataPhase() = coroutineScope {
         val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
 
-        getQuickPicks()
+        // Launch getQuickPicks concurrently since it handles its own internal database query
+        val quickPicksJob = launch(Dispatchers.IO) {
+            getQuickPicks()
+        }
 
-        forgottenFavorites.value = database.forgottenFavorites().first()
-            .filterVideoSongs(hideVideoSongs).shuffled().take(20)
+        // Query the other database sections concurrently
+        val forgottenFavoritesDeferred = async(Dispatchers.IO) {
+            database.forgottenFavorites().first()
+                .filterVideoSongs(hideVideoSongs).shuffled().take(20)
+        }
 
         val fromTimeStamp = System.currentTimeMillis() - 86400000L * 7 * 2
-        val keepListeningSongs = database.mostPlayedSongs(fromTimeStamp, limit = 15, offset = 5).first()
-            .filterVideoSongs(hideVideoSongs).shuffled().take(10)
-        val keepListeningAlbums = database.mostPlayedAlbums(fromTimeStamp, limit = 8, offset = 2).first()
-            .filter { it.album.thumbnailUrl != null }.shuffled().take(5)
-        val keepListeningArtists = database.mostPlayedArtists(fromTimeStamp).first()
-            .filter { it.artist.isYouTubeArtist && it.artist.thumbnailUrl != null }.shuffled().take(5)
-        keepListening.value = (keepListeningSongs + keepListeningAlbums + keepListeningArtists).shuffled()
+        val keepListeningSongsDeferred = async(Dispatchers.IO) {
+            database.mostPlayedSongs(fromTimeStamp, limit = 15, offset = 5).first()
+                .filterVideoSongs(hideVideoSongs).shuffled().take(10)
+        }
+        val keepListeningAlbumsDeferred = async(Dispatchers.IO) {
+            database.mostPlayedAlbums(fromTimeStamp, limit = 8, offset = 2).first()
+                .filter { it.album.thumbnailUrl != null }.shuffled().take(5)
+        }
+        val keepListeningArtistsDeferred = async(Dispatchers.IO) {
+            database.mostPlayedArtists(fromTimeStamp).first()
+                .filter { it.artist.isYouTubeArtist && it.artist.thumbnailUrl != null }.shuffled().take(5)
+        }
+
+        // Wait for the queries to finish
+        val forgotten = forgottenFavoritesDeferred.await()
+        val klSongs = keepListeningSongsDeferred.await()
+        val klAlbums = keepListeningAlbumsDeferred.await()
+        val klArtists = keepListeningArtistsDeferred.await()
+
+        // Wait for quick picks job to complete so quickPicks.value is populated
+        quickPicksJob.join()
+
+        // Assign values
+        forgottenFavorites.value = forgotten
+        keepListening.value = (klSongs + klAlbums + klArtists).shuffled()
 
         allLocalItems.value = (quickPicks.value.orEmpty() + forgottenFavorites.value.orEmpty() + keepListening.value.orEmpty())
             .filter { it is Song || it is Album }

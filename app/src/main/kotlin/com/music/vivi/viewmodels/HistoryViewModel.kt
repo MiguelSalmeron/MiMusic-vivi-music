@@ -89,12 +89,12 @@ constructor(
                     }
             }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+            .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
 
     val flatEvents = events
         .map { map -> map.values.flatten() }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     val searchQuery = MutableStateFlow("")
 
@@ -112,7 +112,7 @@ constructor(
             }.filterValues { it.isNotEmpty() }
         }
     }.flowOn(Dispatchers.Default)
-     .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+     .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
 
     val filteredFlatEvents = combine(flatEvents, searchQuery) { flatList, queryText ->
         if (queryText.isEmpty()) {
@@ -126,7 +126,7 @@ constructor(
             }
         }
     }.flowOn(Dispatchers.Default)
-     .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+     .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     val filteredRemoteContent = combine(historyPage, searchQuery) { page, queryText ->
         if (queryText.isEmpty()) {
@@ -142,7 +142,7 @@ constructor(
             }?.filter { it.songs.isNotEmpty() }
         }
     }.flowOn(Dispatchers.Default)
-     .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+     .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
 
     init {

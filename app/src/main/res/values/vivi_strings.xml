@@ -40,6 +40,7 @@
     <string name="cached_playlist">Cached</string>
     <string name="uploaded_playlist">Uploaded</string>
     <string name="filter_uploaded">Uploaded</string>
+    <string name="filter_local">Local Files</string>
     <string name="sync_playlist">Sync playlist</string>
     <string name="syncing_progress">Syncing %1$d of %2$d songs</string>
     <string name="playlist_uploaded">Playlist uploaded successfully</string>

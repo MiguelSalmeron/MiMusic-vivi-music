@@ -54,6 +54,9 @@ import javax.inject.Inject
 @HiltAndroidApp
 class App : Application(), SingletonImageLoader.Factory {
 
+    @Volatile
+    private var maxImageCacheSize: Int = 512
+
     @Inject
     @ApplicationScope
     lateinit var applicationScope: CoroutineScope
@@ -68,6 +71,11 @@ class App : Application(), SingletonImageLoader.Factory {
         CipherDeobfuscator.initialize(this)
 
         Timber.plant(Timber.DebugTree())
+
+        // Preload max image cache size asynchronously on IO dispatcher to avoid blocking the main thread during image loader init
+        applicationScope.launch(Dispatchers.IO) {
+            maxImageCacheSize = dataStore.data.map { it[MaxImageCacheSizeKey] ?: 512 }.first()
+        }
 
         // تهيئة إعدادات التطبيق عند الإقلاع
         applicationScope.launch {
@@ -232,9 +240,7 @@ class App : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        val cacheSize = runBlocking {
-            dataStore.data.map { it[MaxImageCacheSizeKey] ?: 512 }.first()
-        }
+        val cacheSize = maxImageCacheSize
         return ImageLoader.Builder(this).apply {
             crossfade(true)
             allowHardware(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
