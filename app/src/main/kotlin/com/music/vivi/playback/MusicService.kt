@@ -3074,6 +3074,40 @@ class MusicService :
                     duration = if (player.duration != C.TIME_UNSET) player.duration else 0,
                     currentPosition = player.currentPosition
                 )
+
+                // Update parent album's lastUpdateTime in database so it becomes "recent"
+                val albumId = songData?.album?.id
+                if (albumId != null) {
+                    val album = database.album(albumId).first()
+                    if (album != null) {
+                        database.transaction {
+                            database.update(album.album.copy(lastUpdateTime = java.time.LocalDateTime.now()))
+                        }
+                    }
+                }
+
+                // Update parent playlist's lastUpdateTime if playing from a named playlist
+                val currentPlaylistName = queueTitle
+                if (!currentPlaylistName.isNullOrBlank()) {
+                    val playlist = database.playlistByName(currentPlaylistName).first()
+                    if (playlist != null) {
+                        database.transaction {
+                            database.update(playlist.playlist.copy(lastUpdateTime = java.time.LocalDateTime.now()))
+                        }
+                    }
+                }
+
+                // Notify RecentAlbumsWidgetReceiver to refresh the recent grid views
+                val updateIntent = Intent(this@MusicService, com.music.vivi.widget.RecentAlbumsWidgetReceiver::class.java).apply {
+                    action = com.music.vivi.widget.RecentAlbumsWidgetReceiver.ACTION_UPDATE_RECENT_ALBUMS
+                }
+                sendBroadcast(updateIntent)
+
+                // Notify RecentPlaylistsWidgetReceiver to refresh the recent playlist grid views
+                val updatePlaylistIntent = Intent(this@MusicService, com.music.vivi.widget.RecentPlaylistsWidgetReceiver::class.java).apply {
+                    action = com.music.vivi.widget.RecentPlaylistsWidgetReceiver.ACTION_UPDATE_RECENT_PLAYLISTS
+                }
+                sendBroadcast(updatePlaylistIntent)
             } catch (e: Exception) {
                 // Widget not added to home screen or other error
             }

@@ -113,6 +113,26 @@
                 <data android:host="listen" />
             </intent-filter>
 
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="vivimusic" />
+                <data android:host="album" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="vivimusic" />
+                <data android:host="playlist" />
+            </intent-filter>
+
             <!-- Youtube filter -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
@@ -301,6 +321,96 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/turntable_widget_info" />
         </receiver>
+
+        <!-- Album Shortcut Widget -->
+        <receiver
+            android:name=".widget.AlbumShortcutWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_album_shortcut">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/album_shortcut_widget_info" />
+        </receiver>
+
+        <!-- Album Shortcut Configuration Activity -->
+        <activity
+            android:name=".widget.AlbumShortcutConfigureActivity"
+            android:exported="true"
+            android:theme="@style/Theme.vivimusic">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- Recent Albums Grid Widget -->
+        <receiver
+            android:name=".widget.RecentAlbumsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_recent_albums">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.music.vivi.widget.ACTION_UPDATE_RECENT_ALBUMS" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/recent_albums_widget_info" />
+        </receiver>
+
+        <!-- Recent Albums Grid RemoteViews Service -->
+        <service
+            android:name=".widget.RecentAlbumsRemoteViewsService"
+            android:permission="android.permission.BIND_REMOTEVIEWS"
+            android:exported="false" />
+
+        <!-- Playlist Shortcut Widget (4x4) -->
+        <receiver
+            android:name=".widget.PlaylistShortcutWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_playlist_shortcut">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/playlist_shortcut_widget_info" />
+        </receiver>
+
+        <!-- Playlist Shortcut Configuration Activity -->
+        <activity
+            android:name=".widget.PlaylistShortcutConfigureActivity"
+            android:exported="true"
+            android:theme="@style/Theme.vivimusic">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- Recent Playlists Grid Widget (4x4) -->
+        <receiver
+            android:name=".widget.RecentPlaylistsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_recent_playlists">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.music.vivi.widget.ACTION_UPDATE_RECENT_PLAYLISTS" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/recent_playlists_widget_info" />
+        </receiver>
+
+        <!-- Recent Playlists Grid RemoteViews Service -->
+        <service
+            android:name=".widget.RecentPlaylistsRemoteViewsService"
+            android:permission="android.permission.BIND_REMOTEVIEWS"
+            android:exported="false" />
 
         <!-- Google Cast Options Provider -->
         <meta-data

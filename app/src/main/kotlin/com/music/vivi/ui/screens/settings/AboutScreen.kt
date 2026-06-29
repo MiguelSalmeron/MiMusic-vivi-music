@@ -242,7 +242,7 @@ fun AboutScreen(
                     description = { Text(stringResource(R.string.app_developer), color = MaterialTheme.colorScheme.primary) },
                     tintIcon = false,
                     iconShape = cookieShape,
-                    onClick = { uriHandler.safeOpenUri(context, "https://github.com/vivizzz007") }
+                    onClick = { uriHandler.safeOpenUri(context, "https://github.com/MiguelSalmeron") }
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.web_link),
@@ -278,7 +278,7 @@ fun AboutScreen(
                     icon = painterResource(R.drawable.github),
                     title = { Text(stringResource(R.string.github_repository)) },
                     description = { Text(stringResource(R.string.view_source_code)) },
-                    onClick = { uriHandler.safeOpenUri(context, "https://github.com/vivizzz007/vivi-music") }
+                    onClick = { uriHandler.safeOpenUri(context, "https://github.com/MiguelSalmeron/MiMusic-vivi-music") }
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.telegram), // add a telegram icon drawable
@@ -309,7 +309,7 @@ fun AboutScreen(
                     icon = painterResource(R.drawable.license_vivi),
                     title = { Text(stringResource(R.string.license)) },
                     description = { Text("GPL-3.0 • Free Open Source Software") },
-                    onClick = { uriHandler.safeOpenUri(context, "https://github.com/vivizzz007/vivi-music/blob/main/LICENSE") }
+                    onClick = { uriHandler.safeOpenUri(context, "https://github.com/MiguelSalmeron/MiMusic-vivi-music/blob/main/LICENSE") }
                 ),
             )
         )

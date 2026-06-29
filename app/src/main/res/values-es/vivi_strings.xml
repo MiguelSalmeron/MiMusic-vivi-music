@@ -503,6 +503,14 @@
     <string name="tap_to_play">Toca para abrir vivimusic</string>
     <string name="widget_music_player">Reproductor de música</string>
     <string name="widget_turntable">Tocadiscos</string>
+    <string name="widget_album_shortcut">Acceso directo a álbum</string>
+    <string name="widget_recent_albums">Álbumes recientes</string>
+    <string name="widget_playlist_shortcut">Acceso directo a playlist</string>
+    <string name="widget_recent_playlists">Playlists recientes</string>
+    <string name="album_shortcut_widget_description">Acceso directo a un álbum específico</string>
+    <string name="recent_albums_widget_description">Cuadrícula de álbumes escuchados recientemente</string>
+    <string name="playlist_shortcut_widget_description">Acceso directo a una playlist específica</string>
+    <string name="recent_playlists_widget_description">Cuadrícula de playlists escuchadas recientemente</string>
     <string name="listen_together_choose_server">Elegir servidor</string>
     <string name="listen_together_custom_server">Servidor personalizado</string>
     <string name="listen_together_use_custom_server">Usar servidor personalizado</string>

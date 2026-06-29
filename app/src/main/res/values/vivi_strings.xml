@@ -581,6 +581,14 @@
     <string name="turntable_widget_description">Circular music widget with play and like controls</string>
     <string name="widget_music_player">Music Player</string>
     <string name="widget_turntable">Turntable</string>
+    <string name="widget_album_shortcut">Album Shortcut</string>
+    <string name="widget_recent_albums">Recent Albums</string>
+    <string name="widget_playlist_shortcut">Playlist Shortcut</string>
+    <string name="widget_recent_playlists">Recent Playlists</string>
+    <string name="album_shortcut_widget_description">Direct shortcut to a specific album</string>
+    <string name="recent_albums_widget_description">Grid of your recently listened-to albums</string>
+    <string name="playlist_shortcut_widget_description">Direct shortcut to a specific playlist</string>
+    <string name="recent_playlists_widget_description">Grid of your recently listened-to playlists</string>
 
     <!-- Player Client Settings -->
     <string name="player_client">Player client</string>

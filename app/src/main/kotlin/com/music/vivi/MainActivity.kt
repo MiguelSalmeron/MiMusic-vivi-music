@@ -210,6 +210,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1215,6 +1216,31 @@ class MainActivity : ComponentActivity() {
         intent.data = null
         intent.removeExtra(Intent.EXTRA_TEXT)
         val coroutineScope = lifecycle.coroutineScope
+
+        if (uri.scheme == "vivimusic" && uri.host == "album") {
+            val albumId = uri.pathSegments.firstOrNull()
+            if (albumId != null) {
+                navController.navigate("album/$albumId")
+            }
+            return
+        }
+
+        if (uri.scheme == "vivimusic" && uri.host == "playlist") {
+            val playlistId = uri.pathSegments.firstOrNull()
+            if (playlistId != null) {
+                coroutineScope.launch(Dispatchers.IO) {
+                    val playlist = database.playlist(playlistId).first()
+                    withContext(Dispatchers.Main) {
+                        if (playlist?.playlist?.isLocal == true) {
+                            navController.navigate("local_playlist/$playlistId")
+                        } else {
+                            navController.navigate("online_playlist/$playlistId")
+                        }
+                    }
+                }
+            }
+            return
+        }
 
         val listenCode = uri.getQueryParameter("code")
             ?: uri.getQueryParameter("room")
