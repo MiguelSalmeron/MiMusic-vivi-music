@@ -48,6 +48,27 @@ class vivimusicWidgetManager @Inject constructor(
     private var cachedAlbumArt: Bitmap? = null
     private var cachedCircularAlbumArt: Bitmap? = null
 
+    fun updateWidgetProgress(
+        duration: Long,
+        currentPosition: Long
+    ) {
+        val appWidgetManager = AppWidgetManager.getInstance(context)
+        val componentName = ComponentName(context, MusicWidgetReceiver::class.java)
+        val widgetIds = appWidgetManager.getAppWidgetIds(componentName)
+        if (widgetIds.isNotEmpty()) {
+            val views = RemoteViews(context.packageName, R.layout.widget_music_player)
+            if (duration > 0) {
+                val level = ((currentPosition.toDouble() / duration.toDouble()) * 10000).toInt()
+                views.setInt(R.id.widget_progress_fill, "setImageLevel", level)
+            } else {
+                views.setInt(R.id.widget_progress_fill, "setImageLevel", 0)
+            }
+            widgetIds.forEach { widgetId ->
+                appWidgetManager.partiallyUpdateAppWidget(widgetId, views)
+            }
+        }
+    }
+
     suspend fun updateWidgets(
         title: String,
         artist: String,

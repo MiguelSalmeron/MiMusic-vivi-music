@@ -583,32 +583,34 @@ class HomeViewModel @Inject constructor(
         val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
         val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
 
-        coroutineScope {
-            launch(Dispatchers.IO) { getDailyDiscover() }
-            launch(Dispatchers.IO) { getCommunityPlaylists() }
-            launch(Dispatchers.IO) { loadSimilarRecommendations() }
-            launch(Dispatchers.IO) {
-                YouTube.home().onSuccess { page ->
-                    homePage.value = page.copy(
-                        sections = page.sections.mapNotNull { section ->
-                            val filteredItems = section.items
-                                .filterExplicit(hideExplicit)
-                                .filterVideoSongs(hideVideoSongs)
-                                .filterYoutubeShorts(hideYoutubeShorts)
-                            if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
-                        }
-                    )
-                }.onFailure { reportException(it) }
-            }
-            launch(Dispatchers.IO) {
-                YouTube.explore().onSuccess { page ->
-                    explorePage.value = page.copy(
-                        newReleaseAlbums = page.newReleaseAlbums.filterExplicit(hideExplicit)
-                    )
-                }.onFailure { reportException(it) }
-            }
-            if (YouTube.cookie != null) {
-                launch(Dispatchers.IO) { loadAccountPlaylists() }
+        kotlinx.coroutines.withTimeoutOrNull(15000) {
+            coroutineScope {
+                launch(Dispatchers.IO) { getDailyDiscover() }
+                launch(Dispatchers.IO) { getCommunityPlaylists() }
+                launch(Dispatchers.IO) { loadSimilarRecommendations() }
+                launch(Dispatchers.IO) {
+                    YouTube.home().onSuccess { page ->
+                        homePage.value = page.copy(
+                            sections = page.sections.mapNotNull { section ->
+                                val filteredItems = section.items
+                                    .filterExplicit(hideExplicit)
+                                    .filterVideoSongs(hideVideoSongs)
+                                    .filterYoutubeShorts(hideYoutubeShorts)
+                                if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
+                            }
+                        )
+                    }.onFailure { reportException(it) }
+                }
+                launch(Dispatchers.IO) {
+                    YouTube.explore().onSuccess { page ->
+                        explorePage.value = page.copy(
+                            newReleaseAlbums = page.newReleaseAlbums.filterExplicit(hideExplicit)
+                        )
+                    }.onFailure { reportException(it) }
+                }
+                if (YouTube.cookie != null) {
+                    launch(Dispatchers.IO) { loadAccountPlaylists() }
+                }
             }
         }
 
