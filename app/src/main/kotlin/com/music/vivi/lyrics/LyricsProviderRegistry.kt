@@ -17,9 +17,10 @@ object LyricsProviderRegistry {
         "YouLyPlus"       to YouLyPlusLyricsProvider,
         "Paxsenix"        to PaxSenixLyricsProvider,
         "BetterLyrics"    to BetterLyricsProvider,
-        "SimpMusic"       to SimpMusicLyricsProvider,
+        "Musixmatch"      to MusixmatchLyricsProvider,
         "LrcLib"          to LrcLibLyricsProvider,
         "Kugou"           to KuGouLyricsProvider,
+        "Unison"          to UnisonLyricsProvider,
         "YouTubeSubtitle" to YouTubeSubtitleLyricsProvider,
         "YouTubeMusic"    to YouTubeLyricsProvider,
     )
@@ -37,12 +38,13 @@ object LyricsProviderRegistry {
         providers.filter { it in providerNames }.joinToString(",")
 
     fun getDefaultProviderOrder(): List<String> = listOf(
+        "Musixmatch",
         "YouLyPlus",
         "Paxsenix",
         "BetterLyrics",
-        "SimpMusic",
         "LrcLib",
         "Kugou",
+        "Unison",
         "YouTubeSubtitle",
         "YouTubeMusic",
     )
@@ -55,9 +57,10 @@ object LyricsProviderRegistry {
         PreferredLyricsProvider.LRCLIB        -> "LrcLib"
         PreferredLyricsProvider.KUGOU         -> "Kugou"
         PreferredLyricsProvider.BETTER_LYRICS -> "BetterLyrics"
-        PreferredLyricsProvider.SIMPMUSIC     -> "SimpMusic"
+        PreferredLyricsProvider.MUSIXMATCH    -> "Musixmatch"
         PreferredLyricsProvider.YOULYPLUS     -> "YouLyPlus"
         PreferredLyricsProvider.PAXSENIX      -> "Paxsenix"
+        PreferredLyricsProvider.UNISON        -> "Unison"
     }
 
     /** Returns the human-readable display name for a registry provider key. */
@@ -65,9 +68,10 @@ object LyricsProviderRegistry {
         "YouLyPlus"       -> "YouLyPlus"
         "Paxsenix"        -> "PaxSenix"
         "BetterLyrics"    -> "Better Lyrics"
-        "SimpMusic"       -> "SimpMusic"
+        "Musixmatch"      -> "Musixmatch"
         "LrcLib"          -> "LrcLib"
         "Kugou"           -> "KuGou"
+        "Unison"          -> "Unison"
         "YouTubeSubtitle" -> "YouTube Subtitle"
         "YouTubeMusic"    -> "YouTube Music"
         else              -> name

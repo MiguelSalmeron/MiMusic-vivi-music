@@ -55,14 +55,21 @@ enum class DensityScale(val value: Float, val label: String) {
 
 val DefaultOpenTabKey = stringPreferencesKey("defaultOpenTab")
 val SlimNavBarKey = booleanPreferencesKey("slimNavBar")
+val FloatingNavBarKey = booleanPreferencesKey("floatingNavBar")
 val GridItemsSizeKey = stringPreferencesKey("gridItemSize")
 val SliderStyleKey = stringPreferencesKey("sliderStyle")
 val SquigglySliderKey = booleanPreferencesKey("squigglySlider")
 val SwipeToSongKey = booleanPreferencesKey("SwipeToSong")
 val SwipeToRemoveSongKey = booleanPreferencesKey("SwipeToRemoveSong")
 val UseNewPlayerDesignKey= booleanPreferencesKey("useNewPlayerDesign")
+val UsePlayerV2Key = booleanPreferencesKey("usePlayerV2")
+val UseExpressiveAlbumDesignKey = booleanPreferencesKey("useExpressiveAlbumDesign")
+val ExpressiveSongAlbumImageKey = booleanPreferencesKey("expressiveSongAlbumImage")
 val UseNewMiniPlayerDesignKey = booleanPreferencesKey("useNewMiniPlayerDesign")
+val UseAppleMiniPlayerKey = booleanPreferencesKey("useAppleMiniPlayer")
 val HidePlayerThumbnailKey = booleanPreferencesKey("hidePlayerThumbnail")
+val ShowPlayerThumbnailShadowKey = booleanPreferencesKey("showPlayerThumbnailShadow")
+val PlayerThumbnailShadowElevationKey = floatPreferencesKey("playerThumbnailShadowElevation")
 val ThumbnailCornerRadiusKey = floatPreferencesKey("thumbnailCornerRadius")
 val CropAlbumArtKey = booleanPreferencesKey("cropAlbumArt")
 val SeekExtraSeconds = booleanPreferencesKey("seekExtraSeconds")
@@ -86,9 +93,11 @@ val SuggestionRegionKey = stringPreferencesKey("suggestionRegion")
 val EnableKugouKey = booleanPreferencesKey("enableKugou")
 val EnableLrcLibKey = booleanPreferencesKey("enableLrclib")
 val EnableBetterLyricsKey = booleanPreferencesKey("enableBetterLyrics")
-val EnableSimpMusicKey = booleanPreferencesKey("enableSimpMusic")
+val EnableMusixmatchKey = booleanPreferencesKey("enableMusixmatch")
+
 val EnableYouLyPlusKey = booleanPreferencesKey("enableYouLyPlus")
 val EnablePaxsenixKey = booleanPreferencesKey("enablePaxsenix")
+val EnableUnisonKey = booleanPreferencesKey("enableUnison")
 val HideExplicitKey = booleanPreferencesKey("hideExplicit")
 val HideVideoSongsKey = booleanPreferencesKey("hideVideoSongs")
 val HideYoutubeShortsKey = booleanPreferencesKey("hideYoutubeShorts")
@@ -120,7 +129,21 @@ val AudioOffload = booleanPreferencesKey("enableOffload")
 val EnableSaavnStreamingKey = booleanPreferencesKey("enableSaavnStreaming")
 val SaavnAudioQualityKey    = stringPreferencesKey("saavnAudioQuality")
 
+// Cipher Deobfuscation settings
+val EnableAutoCipherFetchKey = booleanPreferencesKey("enableAutoCipherFetch")
+val CipherLastUpdatedKey = longPreferencesKey("cipher_last_updated")
+val CipherManualUpdate1Key = longPreferencesKey("cipher_manual_update_1")
+val CipherManualUpdate2Key = longPreferencesKey("cipher_manual_update_2")
+val CipherManualUpdate3Key = longPreferencesKey("cipher_manual_update_3")
+
 val EnableNotificationsKey = booleanPreferencesKey("enableNotifications")
+val NewReleaseNotificationsKey = booleanPreferencesKey("newReleaseNotifications")
+val TasteBasedReleaseNotificationsKey = booleanPreferencesKey("tasteBasedReleaseNotifications")
+
+
+val AutoBackupEnabledKey = booleanPreferencesKey("autoBackupEnabled")
+val AutoBackupWeeklyKey = booleanPreferencesKey("autoBackupWeekly")
+val AutoBackupBeforeUpdateKey = booleanPreferencesKey("autoBackupBeforeUpdate")
 
 enum class SaavnAudioQuality {
     QUALITY_320,
@@ -231,7 +254,7 @@ val AddToPlaylistSortDescendingKey = booleanPreferencesKey("addToPlaylistSortDes
 val ArtistSongSortTypeKey = stringPreferencesKey("artistSongSortType")
 val ArtistSongSortDescendingKey = booleanPreferencesKey("artistSongSortDescending")
 val MixSortTypeKey = stringPreferencesKey("mixSortType")
-val MixSortDescendingKey = booleanPreferencesKey("albumSortDescending")
+val MixSortDescendingKey = booleanPreferencesKey("mixSortDescending")
 
 val SongFilterKey = stringPreferencesKey("songFilter")
 val ArtistFilterKey = stringPreferencesKey("artistFilter")
@@ -248,6 +271,7 @@ val LastFullSyncKey = longPreferencesKey("last_full_sync")
 const val SYNC_COOLDOWN = 30 * 60L
 
 val ArtistViewTypeKey = stringPreferencesKey("artistViewType")
+val SearchListenHistoryKey = stringPreferencesKey("searchListenHistory")
 val AlbumViewTypeKey = stringPreferencesKey("albumViewType")
 val PlaylistViewTypeKey = stringPreferencesKey("playlistViewType")
 
@@ -291,6 +315,14 @@ enum class SongFilter {
 enum class ArtistFilter {
     LIBRARY,
     LIKED
+}
+
+val ArtistSourceFilterKey = stringPreferencesKey("artistSourceFilter")
+
+enum class ArtistSourceFilter {
+    ALL,
+    LOCAL,
+    YOUTUBE
 }
 
 enum class AlbumFilter {
@@ -413,9 +445,10 @@ enum class PreferredLyricsProvider {
     LRCLIB,
     KUGOU,
     BETTER_LYRICS,
-    SIMPMUSIC,
+    MUSIXMATCH,
     YOULYPLUS,
     PAXSENIX,
+    UNISON,
 }
 
 enum class PlayerButtonsStyle {
@@ -497,6 +530,15 @@ val SwipeThumbnailKey = booleanPreferencesKey("swipeThumbnail")
 val RotatingThumbnailKey = booleanPreferencesKey("rotatingThumbnail")
 val CanvasThumbnailAnimationKey = booleanPreferencesKey("canvasThumbnailAnimation")
 val CanvasSourceKey = stringPreferencesKey("canvasSource")
+
+// Data Saver
+val DataSaverKey = booleanPreferencesKey("dataSaver")
+// Backup keys — store user's original values before Data Saver overrides them
+val DataSaverBackupCanvasKey        = booleanPreferencesKey("dataSaverBackupCanvas")
+val DataSaverBackupArtistVideoKey   = booleanPreferencesKey("dataSaverBackupArtistVideo")
+val DataSaverBackupArtistBgVideoKey = booleanPreferencesKey("dataSaverBackupArtistBgVideo")
+val DataSaverBackupAlbumCanvasKey   = booleanPreferencesKey("dataSaverBackupAlbumCanvas")
+
 
 enum class CanvasSource {
     AUTO,

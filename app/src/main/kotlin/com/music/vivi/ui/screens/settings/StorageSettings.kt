@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okio.ByteString.Companion.encodeUtf8
+import timber.log.Timber
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalCoilApi::class, ExperimentalMaterial3Api::class, DelicateCoilApi::class)
@@ -93,6 +94,7 @@ fun StorageSettings(
     var clearDownloads by remember { mutableStateOf(false) }
     var clearCacheDialog by remember { mutableStateOf(false) }
     var clearImageCacheDialog by remember { mutableStateOf(false) }
+    android.util.Log.d("StorageSettings", "Recomposed: clearImageCacheDialog = $clearImageCacheDialog")
 
     // State for the confirmation dialog
     var showCacheWarningDialog by remember { mutableStateOf(false) }
@@ -225,6 +227,7 @@ fun StorageSettings(
                             }
                         }
                     }
+                    imageDiskCache.clear()
                 }
                 clearImageCacheDialog = false
             },
@@ -295,14 +298,16 @@ fun StorageSettings(
                     title = { Text(stringResource(R.string.downloaded_songs)) },
                     description = {
                         Text(text = formatFileSize(downloadCacheSize))
-                    }
+                    },
+                    isExpressive = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.clear_all),
                     title = { Text(stringResource(R.string.clear_all_downloads)) },
                     onClick = {
                         clearDownloads = true
-                    }
+                    },
+                    isExpressive = true
                 )
             )
         )
@@ -363,16 +368,19 @@ fun StorageSettings(
                                     }"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                            )
+                             )
                         }
-                    }
+                    },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.clear_all),
                     title = { Text(stringResource(R.string.clear_song_cache)) },
                     onClick = {
                         clearCacheDialog = true
-                    }
+                    },
+                    isExpressive = true
                 )
             )
         )
@@ -426,14 +434,18 @@ fun StorageSettings(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
-                    }
+                    },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.clear_all),
                     title = { Text(stringResource(R.string.clear_image_cache)) },
                     onClick = {
+                        android.util.Log.d("StorageSettings", "Clear image cache button clicked!")
                         clearImageCacheDialog = true
-                    }
+                    },
+                    isExpressive = true
                 )
             )
         )

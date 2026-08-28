@@ -67,11 +67,12 @@ import com.music.vivi.constants.SuggestionRegionSlugToName
 import com.music.vivi.ui.screens.search.suggestions.SuggestionRegionSheet
 import com.music.vivi.constants.CountryCodeToName
 import com.music.vivi.constants.EnableBetterLyricsKey
+import com.music.vivi.constants.EnableMusixmatchKey
 import com.music.vivi.constants.EnableKugouKey
 import com.music.vivi.constants.EnableLrcLibKey
-import com.music.vivi.constants.EnableSimpMusicKey
 import com.music.vivi.constants.EnableYouLyPlusKey
 import com.music.vivi.constants.EnablePaxsenixKey
+import com.music.vivi.constants.EnableUnisonKey
 import com.music.vivi.constants.HideExplicitKey
 import com.music.vivi.constants.HideVideoSongsKey
 import com.music.vivi.constants.HideYoutubeShortsKey
@@ -147,9 +148,10 @@ fun ContentSettings(
     val (enableKugou, onEnableKugouChange) = rememberPreference(key = EnableKugouKey, defaultValue = true)
     val (enableLrclib, onEnableLrclibChange) = rememberPreference(key = EnableLrcLibKey, defaultValue = true)
     val (enableBetterLyrics, onEnableBetterLyricsChange) = rememberPreference(key = EnableBetterLyricsKey, defaultValue = true)
-    val (enableSimpMusic, onEnableSimpMusicChange) = rememberPreference(key = EnableSimpMusicKey, defaultValue = true)
+    val (enableMusixmatch, onEnableMusixmatchChange) = rememberPreference(key = EnableMusixmatchKey, defaultValue = true)
     val (enableYouLyPlus, onEnableYouLyPlusChange) = rememberPreference(key = EnableYouLyPlusKey, defaultValue = true)
     val (enablePaxsenix, onEnablePaxsenixChange) = rememberPreference(key = EnablePaxsenixKey, defaultValue = true)
+    val (enableUnison, onEnableUnisonChange) = rememberPreference(key = EnableUnisonKey, defaultValue = true)
     val (lyricsProviderOrder, onLyricsProviderOrderChange) = rememberPreference(
         key = LyricsProviderOrderKey,
         defaultValue = "",
@@ -359,14 +361,15 @@ fun ContentSettings(
     if (showProviderPriorityDialog) {
         val defaultOrder = LyricsProviderRegistry.getDefaultProviderOrder()
         // User-toggleable provider names (excludes always-on YouTube providers)
-        val userToggleable = setOf("YouLyPlus", "Paxsenix", "BetterLyrics", "SimpMusic", "LrcLib", "Kugou")
+        val userToggleable = setOf("YouLyPlus", "Paxsenix", "BetterLyrics", "Musixmatch", "LrcLib", "Kugou", "Unison")
         val enabledProviders = setOfNotNull(
             "LrcLib".takeIf { enableLrclib },
             "Kugou".takeIf { enableKugou },
             "BetterLyrics".takeIf { enableBetterLyrics },
-            "SimpMusic".takeIf { enableSimpMusic },
+            "Musixmatch".takeIf { enableMusixmatch },
             "YouLyPlus".takeIf { enableYouLyPlus },
             "Paxsenix".takeIf { enablePaxsenix },
+            "Unison".takeIf { enableUnison },
         )
 
         // Build a normalized order: saved order first (only known providers), then any missing ones
@@ -615,7 +618,8 @@ fun ContentSettings(
                             LanguageCodeToName.getOrElse(contentLanguage) { stringResource(R.string.system_default) }
                         )
                     },
-                    onClick = { showContentLanguageDialog = true }
+                    onClick = { showContentLanguageDialog = true },
+                    isExpressive = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.location_on),
@@ -625,7 +629,8 @@ fun ContentSettings(
                             CountryCodeToName.getOrElse(contentCountry) { stringResource(R.string.system_default) }
                         )
                     },
-                    onClick = { showContentCountryDialog = true }
+                    onClick = { showContentCountryDialog = true },
+                    isExpressive = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.globe_location_pin),
@@ -635,7 +640,8 @@ fun ContentSettings(
                             SuggestionRegionSlugToName.getOrElse(suggestionRegion) { "Global Charts" }
                         )
                     },
-                    onClick = { showSuggestionSheet = true }
+                    onClick = { showSuggestionSheet = true },
+                    isExpressive = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.explicit),
@@ -655,7 +661,8 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onHideExplicitChange(!hideExplicit) }
+                    onClick = { onHideExplicitChange(!hideExplicit) },
+                    isExpressive = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.slow_motion_video),
@@ -675,7 +682,8 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onHideVideoSongsChange(!hideVideoSongs) }
+                    onClick = { onHideVideoSongsChange(!hideVideoSongs) },
+                    isExpressive = true
                 ),
 
                 Material3SettingsItem(
@@ -696,7 +704,8 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onHideYoutubeShortsChange(!hideYoutubeShorts) }
+                    onClick = { onHideYoutubeShortsChange(!hideYoutubeShorts) },
+                    isExpressive = true
                 )
             )
         )
@@ -724,7 +733,8 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onShowArtistDescriptionChange(!showArtistDescription) }
+                    onClick = { onShowArtistDescriptionChange(!showArtistDescription) },
+                    isExpressive = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.person),
@@ -744,7 +754,8 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onShowArtistSubscriberCountChange(!showArtistSubscriberCount) }
+                    onClick = { onShowArtistSubscriberCountChange(!showArtistSubscriberCount) },
+                    isExpressive = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.person),
@@ -764,7 +775,8 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onShowMonthlyListenersChange(!showMonthlyListeners) }
+                    onClick = { onShowMonthlyListenersChange(!showMonthlyListeners) },
+                    isExpressive = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.slow_motion_video),
@@ -785,7 +797,9 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onShowArtistVideoChange(!showArtistVideo) }
+                    onClick = { onShowArtistVideoChange(!showArtistVideo) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.slow_motion_video),
@@ -806,7 +820,9 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onShowArtistBackgroundVideoChange(!showArtistBackgroundVideo) }
+                    onClick = { onShowArtistBackgroundVideoChange(!showArtistBackgroundVideo) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 )
             )
         )
@@ -833,7 +849,9 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onAlbumCanvasEnabledChange(!albumCanvasEnabled) }
+                    onClick = { onAlbumCanvasEnabledChange(!albumCanvasEnabled) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 )
             )
         )
@@ -854,7 +872,8 @@ fun ContentSettings(
                                     "package:${context.packageName}".toUri()
                                 )
                             )
-                        }
+                        },
+                        isExpressive = true
                     )
                 } else {
                     Material3SettingsItem(
@@ -865,7 +884,8 @@ fun ContentSettings(
                                 LanguageCodeToName.getOrElse(appLanguage) { stringResource(R.string.system_default) }
                             )
                         },
-                        onClick = { showAppLanguageDialog = true }
+                        onClick = { showAppLanguageDialog = true },
+                        isExpressive = true
                     )
                 }
             )
@@ -888,7 +908,8 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { showIpVersionDialog = true }
+                    onClick = { showIpVersionDialog = true },
+                    isExpressive = true
                 ))
                 add(
                     Material3SettingsItem(
@@ -909,7 +930,8 @@ fun ContentSettings(
                                 }
                             )
                         },
-                        onClick = { onProxyEnabledChange(!proxyEnabled) }
+                        onClick = { onProxyEnabledChange(!proxyEnabled) },
+                        isExpressive = true
                     )
                 )
                 if (proxyEnabled) {
@@ -917,7 +939,8 @@ fun ContentSettings(
                         Material3SettingsItem(
                             icon = painterResource(R.drawable.settings),
                             title = { Text(stringResource(R.string.config_proxy)) },
-                            onClick = { showProxyConfigurationDialog = true }
+                            onClick = { showProxyConfigurationDialog = true },
+                            isExpressive = true
                         )
                     )
                 }
@@ -947,7 +970,8 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onEnableLrclibChange(!enableLrclib) }
+                    onClick = { onEnableLrclibChange(!enableLrclib) },
+                    isExpressive = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.lyrics),
@@ -967,7 +991,8 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onEnableKugouChange(!enableKugou) }
+                    onClick = { onEnableKugouChange(!enableKugou) },
+                    isExpressive = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.lyrics),
@@ -988,20 +1013,22 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onEnableBetterLyricsChange(!enableBetterLyrics) }
+                    onClick = { onEnableBetterLyricsChange(!enableBetterLyrics) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.lyrics),
-                    title = { Text(stringResource(R.string.enable_simpmusic)) },
-                    description = { Text(stringResource(R.string.enable_simpmusic_desc)) },
+                    title = { Text("Musixmatch") },
+                    description = { Text("World's largest lyrics database (supports word-level and line-level sync)") },
                     trailingContent = {
                         Switch(
-                            checked = enableSimpMusic,
-                            onCheckedChange = onEnableSimpMusicChange,
+                            checked = enableMusixmatch,
+                            onCheckedChange = onEnableMusixmatchChange,
                             thumbContent = {
                                 Icon(
                                     painter = painterResource(
-                                        id = if (enableSimpMusic) R.drawable.check else R.drawable.close
+                                        id = if (enableMusixmatch) R.drawable.check else R.drawable.close
                                     ),
                                     contentDescription = null,
                                     modifier = Modifier.size(SwitchDefaults.IconSize)
@@ -1009,7 +1036,9 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onEnableSimpMusicChange(!enableSimpMusic) }
+                    onClick = { onEnableMusixmatchChange(!enableMusixmatch) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.lyrics),
@@ -1030,7 +1059,9 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onEnableYouLyPlusChange(!enableYouLyPlus) }
+                    onClick = { onEnableYouLyPlusChange(!enableYouLyPlus) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.lyrics),
@@ -1051,18 +1082,46 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onEnablePaxsenixChange(!enablePaxsenix) }
+                    onClick = { onEnablePaxsenixChange(!enablePaxsenix) },
+                    isExpressive = true,
+                    descriptionBelow = true
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text("Unison") },
+                    description = { Text("Crowdsourced community lyrics with voting & confidence scores") },
+                    trailingContent = {
+                        Switch(
+                            checked = enableUnison,
+                            onCheckedChange = onEnableUnisonChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (enableUnison) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onEnableUnisonChange(!enableUnison) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.lyrics),
                     title = { Text(stringResource(R.string.lyrics_provider_priority)) },
                     description = { Text(stringResource(R.string.lyrics_provider_priority_desc)) },
                     onClick = { showProviderPriorityDialog = true },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.language_korean_latin),
                     title = { Text(stringResource(R.string.lyrics_romanization)) },
-                    onClick = { navController.navigate("settings/content/romanization") }
+                    onClick = { navController.navigate("settings/content/romanization") },
+                    isExpressive = true
                 )
             )
         )
@@ -1118,13 +1177,16 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { onRandomizeHomeOrderChange(!randomizeHomeOrder) }
+                    onClick = { onRandomizeHomeOrderChange(!randomizeHomeOrder) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.trending_up),
                     title = { Text(stringResource(R.string.top_length)) },
                     description = { Text(lengthTop) },
-                    onClick = { showTopLengthDialog = true }
+                    onClick = { showTopLengthDialog = true },
+                    isExpressive = true
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.home_outlined),
@@ -1137,7 +1199,8 @@ fun ContentSettings(
                             }
                         )
                     },
-                    onClick = { showQuickPicksDialog = true }
+                    onClick = { showQuickPicksDialog = true },
+                    isExpressive = true
                 )
             )
         )
@@ -1151,7 +1214,9 @@ fun ContentSettings(
                     icon = painterResource(R.drawable.bug_report),
                     title = { Text(stringResource(R.string.playback_logs)) },
                     description = { Text(stringResource(R.string.playback_logs_desc)) },
-                    onClick = { showPlaybackLogsDialog = true }
+                    onClick = { showPlaybackLogsDialog = true },
+                    isExpressive = true,
+                    descriptionBelow = true
                 )
             )
         )

@@ -43,6 +43,7 @@ import com.music.vivi.ui.screens.settings.AppearanceSettings
 import com.music.vivi.ui.screens.settings.CanvasSelection
 import com.music.vivi.ui.screens.settings.FontSelectionScreen
 import com.music.vivi.ui.screens.settings.BackupAndRestore
+import com.music.vivi.ui.screens.settings.AutoBackupSettings
 import com.music.vivi.ui.screens.settings.SpotifyScreen
 import com.music.vivi.viewmodels.SpotifyImportViewModel
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -56,6 +57,7 @@ import com.music.vivi.ui.screens.settings.RomanizationSettings
 import com.music.vivi.ui.screens.settings.SettingsScreen
 import com.music.vivi.ui.screens.settings.AccountSettingsScreen
 import com.music.vivi.ui.screens.settings.StorageSettings
+import com.music.vivi.ui.screens.settings.DataSaverSetting
 import com.music.vivi.ui.screens.settings.ThemeScreen
 import com.music.vivi.ui.screens.settings.AiSettings
 import com.music.vivi.ui.screens.settings.integrations.DiscordSettings
@@ -351,6 +353,10 @@ fun NavGraphBuilder.navigationBuilder(
         CanvasSelection(navController, scrollBehavior)
     }
 
+    composable("settings/datasaver") {
+        DataSaverSetting(navController, scrollBehavior)
+    }
+
     composable("settings/appearance/font") {
         FontSelectionScreen(navController, scrollBehavior)
     }
@@ -389,6 +395,10 @@ fun NavGraphBuilder.navigationBuilder(
 
     composable("settings/backup_restore") {
         BackupAndRestore(navController, scrollBehavior)
+    }
+
+    composable("settings/backup_restore/autobackup") {
+        AutoBackupSettings(navController, scrollBehavior)
     }
 
     composable("settings/spotify") {

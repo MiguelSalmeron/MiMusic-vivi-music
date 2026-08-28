@@ -1,6 +1,7 @@
 package com.music.vivi.applecanvas
 
 import com.music.vivi.canvas.CanvasArtwork
+import com.music.vivi.canvas.normalizeForComparison
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
@@ -280,8 +281,10 @@ object AppleMusicCanvasProvider {
                 if (artistMatch) score += 10
                 
                 // Name matching (Song or Album title)
-                val nameMatch = resultName.equals(term, ignoreCase = true)
-                val nameFuzzy = resultName.contains(term, ignoreCase = true) || term.contains(resultName, ignoreCase = true)
+                val normTerm = term.normalizeForComparison()
+                val normResultName = resultName.normalizeForComparison()
+                val nameMatch = normResultName == normTerm
+                val nameFuzzy = normResultName.contains(normTerm) || normTerm.contains(normResultName)
                 
                 if (nameMatch) {
                     score += 15
@@ -303,8 +306,10 @@ object AppleMusicCanvasProvider {
 
                 // Album matching - very strong signal
                 if (!album.isNullOrBlank() && resultCollectionName.isNotBlank()) {
-                    val albumMatch = resultCollectionName.equals(album, ignoreCase = true)
-                    val albumFuzzy = resultCollectionName.contains(album, ignoreCase = true) || album.contains(resultCollectionName, ignoreCase = true)
+                    val normAlbum = album.normalizeForComparison()
+                    val normCollection = resultCollectionName.normalizeForComparison()
+                    val albumMatch = normCollection == normAlbum
+                    val albumFuzzy = normCollection.contains(normAlbum) || normAlbum.contains(normCollection)
                     
                     if (albumMatch) score += 20
                     else if (albumFuzzy) score += 10
@@ -366,7 +371,8 @@ object AppleMusicCanvasProvider {
                 // 2. Check for immediate motion in search result
                 val ev = attributes["editorialVideo"]?.jsonObject
                 if (ev != null) {
-                    val hlsUrl = extractEditorialVideoUrl(ev)
+                    val hlsUrl = extractEditorialVideoUrl(ev, preferTall = false)
+                    val tallHlsUrl = extractEditorialVideoUrl(ev, preferTall = true)
                     if (!hlsUrl.isNullOrBlank()) {
                         val name = attributes["name"]?.jsonPrimitive?.contentOrNull
                         val collName = attributes["collectionName"]?.jsonPrimitive?.contentOrNull
@@ -374,7 +380,14 @@ object AppleMusicCanvasProvider {
                         // If this is an album result, use album name as both name and albumName
                         val resolvedAlbumName = if (type == "songs") collName else name
                         AppleCanvasLogger.d("Found direct editorialVideo for $name (ID: $targetAlbumId)")
-                        return@runCatching CanvasArtwork(name, resultArtistName, targetAlbumId, albumName = resolvedAlbumName, animated = hlsUrl)
+                        return@runCatching CanvasArtwork(
+                            name = name,
+                            artist = resultArtistName,
+                            albumId = targetAlbumId,
+                            albumName = resolvedAlbumName,
+                            animated = hlsUrl,
+                            animatedTall = tallHlsUrl
+                        )
                     }
                 }
 
@@ -451,10 +464,18 @@ object AppleMusicCanvasProvider {
             // Strategy 1: editorialVideo
             val ev = attributes?.get("editorialVideo")?.jsonObject
             if (ev != null) {
-                val url = extractEditorialVideoUrl(ev)
+                val url = extractEditorialVideoUrl(ev, preferTall = false)
+                val tallUrl = extractEditorialVideoUrl(ev, preferTall = true)
                 if (!url.isNullOrBlank()) {
                     AppleCanvasLogger.d("found editorialVideo for $finalTitle (album: $albumName, id: $albumId)")
-                    return@runCatching CanvasArtwork(finalTitle, finalArtist, albumId, albumName = albumName, animated = url)
+                    return@runCatching CanvasArtwork(
+                        name = finalTitle,
+                        artist = finalArtist,
+                        albumId = albumId,
+                        albumName = albumName,
+                        animated = url,
+                        animatedTall = tallUrl
+                    )
                 }
             }
 
@@ -466,13 +487,23 @@ object AppleMusicCanvasProvider {
         }.getOrNull()
     }
 
-    private fun extractEditorialVideoUrl(ev: JsonObject): String? {
-        val assets = listOf(
-            ev["motionDetailRaw"]?.jsonObject,
-            ev["motionDetailSquare"]?.jsonObject,
-            ev["motionDetailTall"]?.jsonObject,
-            ev["motionDetailStatic"]?.jsonObject // Fallback
-        ).filterNotNull()
+    private fun extractEditorialVideoUrl(ev: JsonObject, preferTall: Boolean = false): String? {
+        val order = if (preferTall) {
+            listOf(
+                ev["motionDetailTall"]?.jsonObject,
+                ev["motionDetailRaw"]?.jsonObject,
+                ev["motionDetailSquare"]?.jsonObject,
+                ev["motionDetailStatic"]?.jsonObject
+            )
+        } else {
+            listOf(
+                ev["motionDetailSquare"]?.jsonObject,
+                ev["motionDetailRaw"]?.jsonObject,
+                ev["motionDetailTall"]?.jsonObject,
+                ev["motionDetailStatic"]?.jsonObject
+            )
+        }
+        val assets = order.filterNotNull()
         
         for (asset in assets) {
             // Try different possible keys for the video URL
@@ -494,8 +525,8 @@ object AppleMusicCanvasProvider {
 
     private fun artistMatches(requested: String, returned: String): Boolean {
         val delimiters = Regex("(?:\\s*,\\s*|\\s*&\\s*|\\s+×\\s+|\\s+x\\s+|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bfeaturing\\b|\\bwith\\b)", RegexOption.IGNORE_CASE)
-        val requestedList = requested.split(delimiters).map { it.replace(Regex("\\s+"), " ").trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }
-        val returnedList = returned.split(delimiters).map { it.replace(Regex("\\s+"), " ").trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }
+        val requestedList = requested.split(delimiters).map { it.normalizeForComparison() }.filter { it.isNotBlank() }
+        val returnedList = returned.split(delimiters).map { it.normalizeForComparison() }.filter { it.isNotBlank() }
         if (requestedList.isEmpty() || returnedList.isEmpty()) return false
         return requestedList.all { req -> returnedList.any { res -> res == req } }
     }

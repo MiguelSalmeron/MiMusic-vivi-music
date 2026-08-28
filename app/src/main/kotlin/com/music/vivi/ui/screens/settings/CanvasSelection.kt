@@ -25,7 +25,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
+import com.music.vivi.ui.component.AnimatedRadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -134,7 +134,7 @@ fun CanvasSelection(
             items = listOf(
                 Material3SettingsItem(
                     leadingContent = {
-                        RadioButton(
+                        AnimatedRadioButton(
                             selected = canvasSource == CanvasSource.AUTO,
                             onClick = null,
                             enabled = canvasThumbnailAnimation
@@ -143,11 +143,13 @@ fun CanvasSelection(
                     title = { Text(stringResource(R.string.canvas_source_auto)) },
                     description = { Text(stringResource(R.string.canvas_source_auto_desc)) },
                     enabled = canvasThumbnailAnimation,
-                    onClick = { onCanvasSourceChange(CanvasSource.AUTO) }
+                    onClick = { onCanvasSourceChange(CanvasSource.AUTO) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     leadingContent = {
-                        RadioButton(
+                        AnimatedRadioButton(
                             selected = canvasSource == CanvasSource.APPLE_MUSIC,
                             onClick = null,
                             enabled = canvasThumbnailAnimation
@@ -156,11 +158,13 @@ fun CanvasSelection(
                     title = { Text(stringResource(R.string.canvas_source_apple_music)) },
                     description = { Text(stringResource(R.string.canvas_source_apple_music_desc)) },
                     enabled = canvasThumbnailAnimation,
-                    onClick = { onCanvasSourceChange(CanvasSource.APPLE_MUSIC) }
+                    onClick = { onCanvasSourceChange(CanvasSource.APPLE_MUSIC) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     leadingContent = {
-                        RadioButton(
+                        AnimatedRadioButton(
                             selected = canvasSource == CanvasSource.VIVIMUSIC,
                             onClick = null,
                             enabled = canvasThumbnailAnimation
@@ -169,11 +173,13 @@ fun CanvasSelection(
                     title = { Text(stringResource(R.string.canvas_source_vivimusic)) },
                     description = { Text(stringResource(R.string.canvas_source_vivimusic_desc)) },
                     enabled = canvasThumbnailAnimation,
-                    onClick = { onCanvasSourceChange(CanvasSource.VIVIMUSIC) }
+                    onClick = { onCanvasSourceChange(CanvasSource.VIVIMUSIC) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 ),
                 Material3SettingsItem(
                     leadingContent = {
-                        RadioButton(
+                        AnimatedRadioButton(
                             selected = canvasSource == CanvasSource.TIDAL,
                             onClick = null,
                             enabled = canvasThumbnailAnimation
@@ -182,7 +188,9 @@ fun CanvasSelection(
                     title = { Text(stringResource(R.string.canvas_source_tidal)) },
                     description = { Text(stringResource(R.string.canvas_source_tidal_desc)) },
                     enabled = canvasThumbnailAnimation,
-                    onClick = { onCanvasSourceChange(CanvasSource.TIDAL) }
+                    onClick = { onCanvasSourceChange(CanvasSource.TIDAL) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 )
             )
         )
