@@ -86,6 +86,7 @@ class HomeViewModel @Inject constructor(
 ) : ViewModel() {
     val isRefreshing = MutableStateFlow(false)
     val isLoading = MutableStateFlow(false)
+    val isLocalDataReady = MutableStateFlow(false)
     val isRandomizing = MutableStateFlow(false)
 
     private val quickPicksEnum = context.dataStore.data.map {
@@ -640,6 +641,7 @@ class HomeViewModel @Inject constructor(
 
         // Phase 1: Local DB only — UI renders immediately after this
         loadLocalDataPhase()
+        isLocalDataReady.value = true
         isLoading.value = false
 
         // Phase 2: All network sections in parallel — streams in progressively

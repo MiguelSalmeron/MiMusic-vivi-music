@@ -14,6 +14,7 @@ plugins {
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.protobufPlugin)
+    alias(libs.plugins.baselineprofile)
 }
 
 android {
@@ -106,6 +107,7 @@ android {
     }
 
     buildTypes {
+
         release {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
@@ -118,6 +120,16 @@ android {
             )
             buildConfigField("String", "ARCHITECTURE", "\"release\"")
         }
+        create("benchmark") {
+            initWith(getByName("release"))
+            applicationIdSuffix = providers.gradleProperty("mimusicBenchmarkApplicationIdSuffix")
+                .orElse(".benchmark").get()
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            isProfileable = true
+            matchingFallbacks += "release"
+        }
+
         debug {
             applicationIdSuffix = ".debug"
             isDebuggable = true
@@ -212,7 +224,20 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
     }
 }
 
+baselineProfile {
+    automaticGenerationDuringBuild = false
+    saveInSrc = true
+    mergeIntoMain = true
+    variants {
+        create("universalFoss") {
+            from(project(":baselineprofile"))
+        }
+    }
+}
+
 dependencies {
+    "benchmarkImplementation"(libs.profileinstaller)
+    "releaseImplementation"(libs.profileinstaller)
     implementation(libs.guava)
     implementation(libs.coroutines.guava)
     implementation(libs.concurrent.futures)
@@ -307,4 +332,18 @@ dependencies {
     implementation(libs.androidx.core.splashscreen)
 
     testImplementation(libs.junit)
+}
+
+androidComponents {
+    finalizeDsl { extension ->
+        extension.buildTypes.findByName("nonMinifiedRelease")?.signingConfig =
+            extension.signingConfigs.getByName("debug")
+    }
+    beforeVariants(selector().withBuildType("benchmark")) { variant ->
+        variant.enable = variant.productFlavors.toMap()["abi"] == "universal" &&
+            variant.productFlavors.toMap()["variant"] == "foss"
+    }
+    onVariants(selector().withBuildType("benchmark")) { variant ->
+        variant.sources.baselineProfiles?.addStaticSourceDirectory("src/main/generated/baselineProfiles")
+    }
 }

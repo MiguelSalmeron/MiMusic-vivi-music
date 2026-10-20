@@ -26,6 +26,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "vivimusic"
 include(":app")
+include(":baselineprofile")
 include(":canvas")
 include(":innertube")
 include(":kizzy")

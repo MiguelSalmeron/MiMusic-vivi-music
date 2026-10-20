@@ -5,6 +5,12 @@
 
 package com.music.vivi
 
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
@@ -261,6 +267,7 @@ class MainActivity : ComponentActivity() {
     private var serviceBindJob: Job? = null
     private val playbackDependenciesReady = CompletableDeferred<Unit>()
     private var isContentReady = false
+    private var homeFullyDrawnReported = false
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -390,7 +397,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
     @Composable
     private fun vivimusicApp(
         playerConnection: PlayerConnection?,
@@ -568,6 +575,8 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val homeViewModel: HomeViewModel = hiltViewModel()
                 val homeViewModelLoading by homeViewModel.isLoading.collectAsStateWithLifecycle()
+                val localHomeReady by homeViewModel.isLocalDataReady.collectAsStateWithLifecycle()
+                val remoteHome by homeViewModel.homePage.collectAsStateWithLifecycle()
                 var showLoadingScreen by remember {
                     mutableStateOf(!isColdBootComplete)
                 }
@@ -581,8 +590,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val accountImageUrl by homeViewModel.accountImageUrl.collectAsStateWithLifecycle()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val loadingVisibility = remember { MutableTransitionState(showLoadingScreen) }
+                loadingVisibility.targetState = showLoadingScreen
+                val homeUsable = localHomeReady && playerConnection != null &&
+                    loadingVisibility.isIdle && !loadingVisibility.currentState &&
+                    navBackStackEntry?.destination?.route == "home"
+                LaunchedEffect(homeUsable) {
+                    if (homeUsable && !homeFullyDrawnReported) {
+                        withFrameNanos { }
+                        withFrameNanos { }
+                        homeFullyDrawnReported = true
+                        reportFullyDrawn()
+                    }
+                }
+
+                val accountImageUrl by homeViewModel.accountImageUrl.collectAsStateWithLifecycle()
                 val (previousTab, setPreviousTab) = rememberSaveable { mutableStateOf("home") }
 
                 val (listenTogetherInTopBar) = rememberPreference(ListenTogetherInTopBarKey, defaultValue = true)
@@ -1188,7 +1211,11 @@ class MainActivity : ComponentActivity() {
                                     onSearchLongClick = onRailSearchLongClick
                                 )
                             }
-                            Box(Modifier.weight(1f)) {
+                            Box(
+                                Modifier.weight(1f)
+                                    .semantics { testTagsAsResourceId = true }
+                                    .testTag(if (homeUsable) "home_ready" else "home_loading"),
+                            ) {
                                 // NavHost with animations (Material 3 Expressive style)
                                 NavHost(
                                     navController = navController,
@@ -1254,6 +1281,7 @@ class MainActivity : ComponentActivity() {
                                             slideOutHorizontally { it / 8 } + fadeOut(tween(200))
                                     },
                                     modifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection)
+                                        .testTag(if (remoteHome != null) "home_remote_available" else "home_remote_loading")
                                 ) {
                                     navigationBuilder(
                                         navController = navController,
@@ -1317,7 +1345,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 AnimatedVisibility(
-                    visible = showLoadingScreen,
+                    visibleState = loadingVisibility,
                     enter = fadeIn(),
                     exit = fadeOut(animationSpec = tween(500))
                 ) {
