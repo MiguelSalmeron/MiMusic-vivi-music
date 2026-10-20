@@ -5,10 +5,6 @@
 
 package com.music.vivi.playback
 
-import coil3.SingletonImageLoader
-import coil3.request.CachePolicy
-import coil3.request.ImageRequest
-
 import android.content.Context
 import android.net.ConnectivityManager
 import androidx.core.content.getSystemService
@@ -35,8 +31,11 @@ import java.net.Inet6Address
 import com.music.vivi.db.MusicDatabase
 import com.music.vivi.db.entities.FormatEntity
 import com.music.vivi.db.entities.SongEntity
+import com.music.vivi.db.entities.ArtworkOwnerType
 import com.music.vivi.di.DownloadCache
 import com.music.vivi.di.PlayerCache
+import com.music.vivi.artwork.ArtworkRepository
+import com.music.vivi.artwork.ArtworkWorkScheduler
 import com.music.vivi.ui.utils.resize
 import com.music.vivi.utils.YTPlayerUtils
 import com.music.vivi.utils.enumPreference
@@ -53,6 +52,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import timber.log.Timber
 import okhttp3.OkHttpClient
 import java.time.LocalDateTime
 import java.util.concurrent.Executor
@@ -68,6 +69,8 @@ constructor(
     val databaseProvider: DatabaseProvider,
     @DownloadCache val downloadCache: SimpleCache,
     @PlayerCache val playerCache: SimpleCache,
+    private val httpClient: OkHttpClient,
+    private val artworkRepository: ArtworkRepository,
 ) {
     private val connectivityManager = context.getSystemService<ConnectivityManager>()!!
     private val audioQuality by enumPreference(context, AudioQualityKey, AudioQuality.AUTO)
@@ -77,8 +80,30 @@ constructor(
     private val appContext: Context = context
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val playbackClient = httpClient.newBuilder()
+        .dns(object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                val addresses = Dns.SYSTEM.lookup(hostname)
+                return when (ipVersion) {
+                    IpVersion.IPV4 -> addresses.filter { it is Inet4Address }.ifEmpty { addresses }
+                    IpVersion.IPV6 -> addresses.filter { it is Inet6Address }.ifEmpty { addresses }
+                    IpVersion.AUTO -> addresses
+                }
+            }
+        })
+        .proxy(YouTube.proxy)
+        .proxyAuthenticator { _, response ->
+            YouTube.proxyAuth?.let { auth ->
+                response.request.newBuilder()
+                    .header("Proxy-Authorization", auth)
+                    .build()
+            } ?: response.request
+        }
+        .build()
 
     val downloads = MutableStateFlow<Map<String, Download>>(emptyMap())
+    private var downloadsInitialized = false
+    private val removedDuringInitialization = mutableSetOf<String>()
 
     private val dataSourceFactory =
         ResolvingDataSource.Factory(
@@ -87,26 +112,7 @@ constructor(
                 .setCache(playerCache)
                 .setUpstreamDataSourceFactory(
                     OkHttpDataSource.Factory(
-                        OkHttpClient.Builder()
-                            .dns(object : Dns {
-                                override fun lookup(hostname: String): List<InetAddress> {
-                                    val addresses = Dns.SYSTEM.lookup(hostname)
-                                    return when (this@DownloadUtil.ipVersion) {
-                                        IpVersion.IPV4 -> addresses.filter { it is Inet4Address }.ifEmpty { addresses }
-                                        IpVersion.IPV6 -> addresses.filter { it is Inet6Address }.ifEmpty { addresses }
-                                        IpVersion.AUTO -> addresses
-                                    }
-                                }
-                            })
-                            .proxy(YouTube.proxy)
-                            .proxyAuthenticator { _, response ->
-                                YouTube.proxyAuth?.let { auth ->
-                                    response.request.newBuilder()
-                                        .header("Proxy-Authorization", auth)
-                                        .build()
-                                } ?: response.request
-                            }
-                            .build(),
+                        playbackClient,
                     ),
                 ),
         ) { dataSpec ->
@@ -141,16 +147,6 @@ constructor(
 
             val actualContentLength = format.contentLength ?: run {
                 var length: Long? = null
-                val client = OkHttpClient.Builder()
-                    .proxy(YouTube.proxy)
-                    .proxyAuthenticator { _, response ->
-                        YouTube.proxyAuth?.let { auth ->
-                            response.request.newBuilder()
-                                .header("Proxy-Authorization", auth)
-                                .build()
-                        } ?: response.request
-                    }
-                    .build()
                 val request = okhttp3.Request.Builder()
                     .head()
                     .url(playbackData.streamUrl)
@@ -160,7 +156,7 @@ constructor(
                         }
                     }
                     .build()
-                client.newCall(request).execute().use { response ->
+                playbackClient.newCall(request).execute().use { response ->
                     length = response.header("Content-Length")?.toLongOrNull()
                 }
                 length ?: 0L
@@ -204,14 +200,11 @@ constructor(
 
                 upsert(updatedSong)
 
-                // Pre-cache the high-res thumbnail immediately when download starts
                 updatedSong.thumbnailUrl?.let { url ->
-                    val request = ImageRequest.Builder(context)
-                        .data(url)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .build()
-                    SingletonImageLoader.get(context).enqueue(request)
+                    scope.launch {
+                        artworkRepository.register(ArtworkOwnerType.SONG, updatedSong.id, url)
+                        ArtworkWorkScheduler.enqueueDownload(appContext)
+                    }
                 }
             }
 
@@ -258,11 +251,42 @@ constructor(
             maxParallelDownloads = 3
             addListener(
                 object : DownloadManager.Listener {
+                    override fun onInitialized(downloadManager: DownloadManager) {
+                        scope.launch {
+                            val restored: Map<String, Download> = try {
+                                buildMap {
+                                    downloadManager.downloadIndex.getDownloads().use { cursor ->
+                                        while (cursor.moveToNext()) {
+                                            val download = cursor.download
+                                            put(download.request.id, download)
+                                        }
+                                    }
+                                }
+                            } catch (error: java.io.IOException) {
+                                Timber.e(error, "Failed to restore download index")
+                                emptyMap()
+                            }
+                            withContext(Dispatchers.Main) {
+                                downloads.update { current ->
+                                    (restored + current) - removedDuringInitialization
+                                }
+                                downloadsInitialized = true
+                                removedDuringInitialization.clear()
+                            }
+                        }
+                    }
+
+                    override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
+                        if (!downloadsInitialized) removedDuringInitialization.add(download.request.id)
+                        downloads.update { it - download.request.id }
+                    }
+
                     override fun onDownloadChanged(
                         downloadManager: DownloadManager,
                         download: Download,
                         finalException: Exception?,
                     ) {
+                        removedDuringInitialization.remove(download.request.id)
                         downloads.update { map ->
                             map.toMutableMap().apply {
                                 set(download.request.id, download)
@@ -273,6 +297,10 @@ constructor(
                             when (download.state) {
                                 Download.STATE_COMPLETED -> {
                                     database.updateDownloadedInfo(download.request.id, true, LocalDateTime.now())
+                                    database.getSongById(download.request.id)?.song?.let { song ->
+                                        artworkRepository.register(ArtworkOwnerType.SONG, song.id, song.thumbnailUrl)
+                                        ArtworkWorkScheduler.enqueueDownload(appContext)
+                                    }
                                 }
                                 Download.STATE_FAILED,
                                 Download.STATE_STOPPED,
@@ -287,15 +315,6 @@ constructor(
                 }
             )
         }
-
-    init {
-        val result = mutableMapOf<String, Download>()
-        val cursor = downloadManager.downloadIndex.getDownloads()
-        while (cursor.moveToNext()) {
-            result[cursor.download.request.id] = cursor.download
-        }
-        downloads.value = result
-    }
 
     fun getDownload(songId: String): Flow<Download?> = downloads.map { it[songId] }
 

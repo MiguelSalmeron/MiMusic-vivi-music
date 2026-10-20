@@ -18,7 +18,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Bundle
 import android.widget.RemoteViews
-import coil3.ImageLoader
+import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
@@ -37,16 +37,18 @@ class vivimusicWidgetManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val database: MusicDatabase
 ) {
-    private val imageLoader by lazy {
-        ImageLoader.Builder(context)
-            .crossfade(false)
-            .build()
-    }
+    private val imageLoader by lazy { context.imageLoader }
 
     // Cache for album art to avoid reloading
     private var cachedArtworkUri: String? = null
     private var cachedAlbumArt: Bitmap? = null
     private var cachedCircularAlbumArt: Bitmap? = null
+
+    fun hasWidgets(): Boolean {
+        val manager = AppWidgetManager.getInstance(context)
+        val component = ComponentName(context, MusicWidgetReceiver::class.java)
+        return manager.getAppWidgetIds(component).isNotEmpty()
+    }
 
     fun updateWidgetProgress(
         duration: Long,

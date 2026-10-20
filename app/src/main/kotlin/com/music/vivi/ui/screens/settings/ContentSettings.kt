@@ -113,7 +113,7 @@ import com.music.vivi.ui.component.DraggableLyricsProviderList
 import androidx.compose.runtime.mutableStateListOf
 import com.music.vivi.utils.PlaybackLogManager
 import com.music.vivi.ui.component.PlaybackLogsDialog
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.net.Proxy
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -171,7 +171,7 @@ fun ContentSettings(
 
     var showPlaybackLogsDialog by rememberSaveable { mutableStateOf(false) }
     var showSuggestionSheet by rememberSaveable { mutableStateOf(false) }
-    val playbackLogs by PlaybackLogManager.logs.collectAsState()
+    val playbackLogs by PlaybackLogManager.logs.collectAsStateWithLifecycle()
 
     var showProxyConfigurationDialog by rememberSaveable {
         mutableStateOf(false)

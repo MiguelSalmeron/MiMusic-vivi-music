@@ -21,12 +21,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,20 +39,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import coil3.SingletonImageLoader
-import coil3.annotation.DelicateCoilApi
 import coil3.annotation.ExperimentalCoilApi
 import coil3.imageLoader
-import com.music.vivi.LocalDatabase
 import com.music.vivi.LocalPlayerAwareWindowInsets
 import com.music.vivi.LocalPlayerConnection
 import com.music.vivi.R
 import com.music.vivi.constants.MaxImageCacheSizeKey
 import com.music.vivi.constants.MaxSongCacheSizeKey
+import com.music.vivi.constants.OfflineArtworkEnabledKey
+import com.music.vivi.constants.OfflineArtworkMaxSizeKey
+import com.music.vivi.constants.OfflineArtworkWifiOnlyKey
+import com.music.vivi.artwork.ArtworkRepositories
+import com.music.vivi.artwork.ArtworkWorkScheduler
+import com.music.vivi.db.daos.ArtworkStorageStats
 import com.music.vivi.extensions.tryOrNull
 import com.music.vivi.ui.component.ActionPromptDialog
 import com.music.vivi.ui.component.IconButton
@@ -59,25 +68,22 @@ import com.music.vivi.ui.utils.backToMain
 import com.music.vivi.ui.utils.formatFileSize
 import com.music.vivi.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import okio.ByteString.Companion.encodeUtf8
-import timber.log.Timber
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalCoilApi::class, ExperimentalMaterial3Api::class, DelicateCoilApi::class)
+@OptIn(ExperimentalCoilApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun StorageSettings(
     navController: NavController,
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
     val context = LocalContext.current
-    val database = LocalDatabase.current
-    val imageDiskCache = context.imageLoader.diskCache ?: return
-    val playerCache = LocalPlayerConnection.current?.service?.playerCache ?: return
-    val downloadCache = LocalPlayerConnection.current?.service?.downloadCache ?: return
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val imageDiskCache = context.imageLoader.diskCache
+    val playerCache = LocalPlayerConnection.current?.service?.playerCache
+    val downloadCache = LocalPlayerConnection.current?.service?.downloadCache
+    val artworkRepository = remember(context) { ArtworkRepositories.get(context) }
 
     val coroutineScope = rememberCoroutineScope()
     val songCacheString = stringResource(R.string.song_cache).lowercase()
@@ -90,11 +96,26 @@ fun StorageSettings(
         key = MaxSongCacheSizeKey,
         defaultValue = 1024
     )
+    val (offlineArtworkEnabled, onOfflineArtworkEnabledChange) = rememberPreference(
+        key = OfflineArtworkEnabledKey,
+        defaultValue = true,
+    )
+    val (offlineArtworkWifiOnly, onOfflineArtworkWifiOnlyChange) = rememberPreference(
+        key = OfflineArtworkWifiOnlyKey,
+        defaultValue = true,
+    )
+    val (offlineArtworkMaxSize, onOfflineArtworkMaxSizeChange) = rememberPreference(
+        key = OfflineArtworkMaxSizeKey,
+        defaultValue = 256,
+    )
+    val artworkStats by artworkRepository.observeStorageStats().collectAsStateWithLifecycle(
+        initialValue = ArtworkStorageStats(0, 0, 0, 0),
+    )
 
     var clearDownloads by remember { mutableStateOf(false) }
     var clearCacheDialog by remember { mutableStateOf(false) }
     var clearImageCacheDialog by remember { mutableStateOf(false) }
-    android.util.Log.d("StorageSettings", "Recomposed: clearImageCacheDialog = $clearImageCacheDialog")
+    var clearOfflineArtworkDialog by remember { mutableStateOf(false) }
 
     // State for the confirmation dialog
     var showCacheWarningDialog by remember { mutableStateOf(false) }
@@ -104,13 +125,13 @@ fun StorageSettings(
 
 
     var imageCacheSize by remember {
-        androidx.compose.runtime.mutableLongStateOf(imageDiskCache.size)
+        androidx.compose.runtime.mutableLongStateOf(imageDiskCache?.size ?: 0)
     }
     var playerCacheSize by remember {
-        androidx.compose.runtime.mutableLongStateOf(tryOrNull { playerCache.cacheSpace } ?: 0)
+        androidx.compose.runtime.mutableLongStateOf(tryOrNull { playerCache?.cacheSpace } ?: 0)
     }
     var downloadCacheSize by remember {
-        mutableLongStateOf(tryOrNull { downloadCache.cacheSpace } ?: 0)
+        mutableLongStateOf(tryOrNull { downloadCache?.cacheSpace } ?: 0)
     }
     val imageCacheProgress by animateFloatAsState(
         targetValue = (imageCacheSize.toFloat() / (maxImageCacheSize * 1024 * 1024L)).coerceIn(
@@ -128,40 +149,44 @@ fun StorageSettings(
     )
 
     LaunchedEffect(maxImageCacheSize) {
-        SingletonImageLoader.reset()
         if (maxImageCacheSize == 0) {
             coroutineScope.launch(Dispatchers.IO) {
-                imageDiskCache.clear()
+                imageDiskCache?.clear()
             }
         }
     }
     LaunchedEffect(maxSongCacheSize) {
         if (maxSongCacheSize == 0) {
             coroutineScope.launch(Dispatchers.IO) {
-                playerCache.keys.forEach { key ->
+                playerCache?.keys?.forEach { key ->
                     playerCache.removeResource(key)
                 }
             }
         }
     }
 
-    LaunchedEffect(imageDiskCache) {
-        while (isActive) {
-            delay(500)
-            imageCacheSize = imageDiskCache.size
+    fun refreshSizes() {
+        coroutineScope.launch {
+            val sizes = withContext(Dispatchers.IO) {
+                Triple(
+                    imageDiskCache?.size ?: 0,
+                    tryOrNull { playerCache?.cacheSpace } ?: 0,
+                    tryOrNull { downloadCache?.cacheSpace } ?: 0,
+                )
+            }
+            imageCacheSize = sizes.first
+            playerCacheSize = sizes.second
+            downloadCacheSize = sizes.third
         }
     }
-    LaunchedEffect(playerCache) {
-        while (isActive) {
-            delay(500)
-            playerCacheSize = tryOrNull { playerCache.cacheSpace } ?: 0
+
+    LaunchedEffect(imageDiskCache, playerCache, downloadCache) { refreshSizes() }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshSizes()
         }
-    }
-    LaunchedEffect(downloadCache) {
-        while (isActive) {
-            delay(500)
-            downloadCacheSize = tryOrNull { downloadCache.cacheSpace } ?: 0
-        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     if (clearDownloads) {
@@ -170,9 +195,10 @@ fun StorageSettings(
             onDismiss = { clearDownloads = false },
             onConfirm = {
                 coroutineScope.launch(Dispatchers.IO) {
-                    downloadCache.keys.forEach { key ->
+                    downloadCache?.keys?.forEach { key ->
                         downloadCache.removeResource(key)
                     }
+                    withContext(Dispatchers.Main) { refreshSizes() }
                 }
                 clearDownloads = false
             },
@@ -188,9 +214,10 @@ fun StorageSettings(
             onDismiss = { clearCacheDialog = false },
             onConfirm = {
                 coroutineScope.launch(Dispatchers.IO) {
-                    playerCache.keys.forEach { key ->
+                    playerCache?.keys?.forEach { key ->
                         playerCache.removeResource(key)
                     }
+                    withContext(Dispatchers.Main) { refreshSizes() }
                 }
                 clearCacheDialog = false
             },
@@ -206,28 +233,8 @@ fun StorageSettings(
             onDismiss = { clearImageCacheDialog = false },
             onConfirm = {
                 coroutineScope.launch(Dispatchers.IO) {
-                    val urlsToPreserve = mutableSetOf<String>()
-                    val downloadedSongs = try {
-                        database.downloadedSongsByNameAsc().first()
-                    } catch (e: Exception) {
-                        emptyList()
-                    }
-                    downloadedSongs.forEach { song ->
-                        song.song.thumbnailUrl?.let { urlsToPreserve.add(it.encodeUtf8().sha256().hex()) }
-                        song.album?.thumbnailUrl?.let { urlsToPreserve.add(it.encodeUtf8().sha256().hex()) }
-                    }
-                    val directory = imageDiskCache.directory.toFile()
-                    if (directory.exists() && directory.isDirectory) {
-                        directory.listFiles()?.forEach { file ->
-                            if (file.isFile && !file.name.startsWith("journal")) {
-                                val isPreserved = urlsToPreserve.any { hash -> file.name.startsWith(hash) }
-                                if (!isPreserved) {
-                                    file.delete()
-                                }
-                            }
-                        }
-                    }
-                    imageDiskCache.clear()
+                    imageDiskCache?.clear()
+                    withContext(Dispatchers.Main) { refreshSizes() }
                 }
                 clearImageCacheDialog = false
             },
@@ -235,6 +242,22 @@ fun StorageSettings(
             content = {
                 Text(text = stringResource(R.string.clear_image_cache_dialog))
             }
+        )
+    }
+    if (clearOfflineArtworkDialog) {
+        ActionPromptDialog(
+            title = stringResource(R.string.clear_offline_artwork),
+            onDismiss = { clearOfflineArtworkDialog = false },
+            onConfirm = {
+                coroutineScope.launch {
+                    onOfflineArtworkEnabledChange(false)
+                    ArtworkWorkScheduler.disable(context)
+                    artworkRepository.clearRemoteArtwork()
+                }
+                clearOfflineArtworkDialog = false
+            },
+            onCancel = { clearOfflineArtworkDialog = false },
+            content = { Text(stringResource(R.string.clear_offline_artwork_dialog)) },
         )
     }
 
@@ -386,6 +409,133 @@ fun StorageSettings(
         )
 
         Material3SettingsGroup(
+            title = stringResource(R.string.offline_artwork),
+            items = listOf(
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.image),
+                    title = { Text(stringResource(R.string.offline_artwork_automatic)) },
+                    description = { Text(stringResource(R.string.offline_artwork_automatic_description)) },
+                    trailingContent = {
+                        Switch(
+                            checked = offlineArtworkEnabled,
+                            onCheckedChange = { enabled ->
+                                onOfflineArtworkEnabledChange(enabled)
+                                if (enabled) ArtworkWorkScheduler.enable(context)
+                                else ArtworkWorkScheduler.disable(context)
+                            },
+                        )
+                    },
+                    onClick = {
+                        val enabled = !offlineArtworkEnabled
+                        onOfflineArtworkEnabledChange(enabled)
+                        if (enabled) ArtworkWorkScheduler.enable(context)
+                        else ArtworkWorkScheduler.disable(context)
+                    },
+                    isExpressive = true,
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.wifi_proxy),
+                    title = { Text(stringResource(R.string.offline_artwork_wifi_only)) },
+                    trailingContent = {
+                        Switch(
+                            checked = offlineArtworkWifiOnly,
+                            onCheckedChange = { wifiOnly ->
+                                onOfflineArtworkWifiOnlyChange(wifiOnly)
+                                ArtworkWorkScheduler.reschedule(context, wifiOnly)
+                            },
+                            enabled = offlineArtworkEnabled,
+                        )
+                    },
+                    enabled = offlineArtworkEnabled,
+                    onClick = {
+                        val wifiOnly = !offlineArtworkWifiOnly
+                        onOfflineArtworkWifiOnlyChange(wifiOnly)
+                        ArtworkWorkScheduler.reschedule(context, wifiOnly)
+                    },
+                    isExpressive = true,
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.storage),
+                    title = { Text(stringResource(R.string.offline_artwork_limit)) },
+                    description = {
+                        val values = remember { listOf(64, 128, 256, 512, 1024) }
+                        Column {
+                            Text(formatFileSize(offlineArtworkMaxSize * 1024 * 1024L))
+                            Slider(
+                                value = values.indexOf(offlineArtworkMaxSize).coerceAtLeast(0).toFloat(),
+                                onValueChange = {
+                                    val newValue = values[it.roundToInt()]
+                                    val oldValue = offlineArtworkMaxSize
+                                    onOfflineArtworkMaxSizeChange(newValue)
+                                    coroutineScope.launch {
+                                        artworkRepository.enforceQuota(newValue)
+                                        if (newValue > oldValue) {
+                                            artworkRepository.requeueEvicted()
+                                            ArtworkWorkScheduler.enqueueDownload(context)
+                                        }
+                                    }
+                                },
+                                steps = values.size - 2,
+                                valueRange = 0f..(values.size - 1).toFloat(),
+                            )
+                            LinearProgressIndicator(
+                                progress = {
+                                    (artworkStats.remoteBytes.toFloat() /
+                                        (offlineArtworkMaxSize * 1024 * 1024L)).coerceIn(0f, 1f)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                strokeCap = StrokeCap.Round,
+                            )
+                            Text(
+                                "${formatFileSize(artworkStats.remoteBytes)} / ${formatFileSize(offlineArtworkMaxSize * 1024 * 1024L)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            if (artworkStats.userBytes > 0) {
+                                Text(
+                                    stringResource(
+                                        R.string.offline_artwork_custom_usage,
+                                        formatFileSize(artworkStats.userBytes),
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    },
+                    isExpressive = true,
+                    descriptionBelow = true,
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.download),
+                    title = { Text(stringResource(R.string.offline_artwork_download_now)) },
+                    description = {
+                        Text(
+                            stringResource(
+                                R.string.offline_artwork_status,
+                                artworkStats.readyCount,
+                                artworkStats.pendingCount,
+                            ),
+                        )
+                    },
+                    enabled = offlineArtworkEnabled,
+                    onClick = {
+                        coroutineScope.launch {
+                            artworkRepository.requeueEvicted()
+                            ArtworkWorkScheduler.enable(context)
+                            ArtworkWorkScheduler.enqueueDownload(context)
+                        }
+                    },
+                    isExpressive = true,
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.clear_all),
+                    title = { Text(stringResource(R.string.clear_offline_artwork)) },
+                    onClick = { clearOfflineArtworkDialog = true },
+                    isExpressive = true,
+                ),
+            ),
+        )
+
+        Material3SettingsGroup(
             title = stringResource(R.string.image_cache),
             items = listOf(
                 Material3SettingsItem(
@@ -442,7 +592,6 @@ fun StorageSettings(
                     icon = painterResource(R.drawable.clear_all),
                     title = { Text(stringResource(R.string.clear_image_cache)) },
                     onClick = {
-                        android.util.Log.d("StorageSettings", "Clear image cache button clicked!")
                         clearImageCacheDialog = true
                     },
                     isExpressive = true

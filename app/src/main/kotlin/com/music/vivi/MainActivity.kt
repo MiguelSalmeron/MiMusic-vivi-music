@@ -75,7 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -171,7 +171,6 @@ import com.music.vivi.constants.SelectedThemeColorKey
 import com.music.vivi.constants.SlimNavBarHeight
 import com.music.vivi.constants.SlimNavBarKey
 import com.music.vivi.constants.FloatingNavBarKey
-import com.music.vivi.constants.StopMusicOnTaskClearKey
 import com.music.vivi.constants.UseNewMiniPlayerDesignKey
 import com.music.vivi.constants.UseAppleMiniPlayerKey
 import com.music.vivi.db.MusicDatabase
@@ -206,18 +205,20 @@ import com.music.vivi.ui.theme.extractThemeColor
 import com.music.vivi.ui.utils.appBarScrollBehavior
 import com.music.vivi.ui.utils.resetHeightOffset
 import com.music.vivi.utils.SyncUtils
+import com.music.vivi.utils.ViviPrefCache
 import com.music.vivi.utils.dataStore
 import com.music.vivi.utils.get
 import com.music.vivi.utils.rememberEnumPreference
 import com.music.vivi.utils.rememberPreference
 import com.music.vivi.utils.reportException
 import com.music.vivi.utils.setAppLocale
-import com.music.vivi.viewmodels.HistoryViewModel
 import com.music.vivi.viewmodels.HomeViewModel
-import com.music.vivi.ui.screens.search.suggestions.SuggestionsViewModel
 import com.valentinilk.shimmer.LocalShimmerTheme
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -244,7 +245,7 @@ class MainActivity : ComponentActivity() {
     lateinit var database: MusicDatabase
 
     @Inject
-    lateinit var downloadUtil: DownloadUtil
+    lateinit var downloadUtil: Lazy<DownloadUtil>
 
     @Inject
     lateinit var syncUtils: SyncUtils
@@ -256,9 +257,14 @@ class MainActivity : ComponentActivity() {
     private var pendingIntent: Intent? = null
 
     private var playerConnection by mutableStateOf<PlayerConnection?>(null)
+    private var isServiceBound = false
+    private var serviceBindJob: Job? = null
+    private val playbackDependenciesReady = CompletableDeferred<Unit>()
+    private var isContentReady = false
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            isServiceBound = true
             if (service is MusicBinder) {
                 try {
                     playerConnection = PlayerConnection(this@MainActivity, service, database, lifecycleScope)
@@ -282,6 +288,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            isServiceBound = false
             // Disconnect Listen Together manager
             listenTogetherManager.setPlayerConnection(null)
             playerConnection?.dispose()
@@ -298,31 +305,28 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // On Android 12+, we can't start foreground services from background
-        // Use BIND_AUTO_CREATE which will create the service if needed
-        // The service will call startForeground() in onCreate() when bound
-        bindService(
-            Intent(this, MusicService::class.java),
-            serviceConnection,
-            BIND_AUTO_CREATE
-        )
+        serviceBindJob = lifecycleScope.launch {
+            playbackDependenciesReady.await()
+            if (!isServiceBound) {
+                isServiceBound = bindService(
+                    Intent(this@MainActivity, MusicService::class.java),
+                    serviceConnection,
+                    BIND_AUTO_CREATE,
+                )
+            }
+        }
     }
 
     override fun onStop() {
-        unbindService(serviceConnection)
-        super.onStop()
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        if (dataStore.get(StopMusicOnTaskClearKey, false) &&
-            playerConnection?.isPlaying?.value == true &&
-            isFinishing
-        ) {
-            stopService(Intent(this, MusicService::class.java))
-            unbindService(serviceConnection)
+        serviceBindJob?.cancel()
+        if (isServiceBound) {
+            listenTogetherManager.setPlayerConnection(null)
+            playerConnection?.dispose()
             playerConnection = null
+            unbindService(serviceConnection)
+            isServiceBound = false
         }
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -337,21 +341,14 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+        splashScreen.setKeepOnScreenCondition { !isContentReady }
         window.decorView.layoutDirection = View.LAYOUT_DIRECTION_LTR
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         // Initialize Listen Together manager
         listenTogetherManager.initialize()
-
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            val locale = dataStore[AppLanguageKey]
-                ?.takeUnless { it == SYSTEM_DEFAULT }
-                ?.let { Locale.forLanguageTag(it) }
-                ?: Locale.getDefault()
-            setAppLocale(this, locale)
-        }
 
         lifecycleScope.launch {
             dataStore.data
@@ -369,13 +366,26 @@ class MainActivity : ComponentActivity() {
                 }
         }
 
-        setContent {
-            vivimusicApp(
-                playerConnection = playerConnection,
-                database = database,
-                downloadUtil = downloadUtil,
-                syncUtils = syncUtils,
-            )
+        lifecycleScope.launch {
+            ViviPrefCache.awaitInitialized()
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                val locale = ViviPrefCache.get(AppLanguageKey)
+                    ?.takeUnless { it == SYSTEM_DEFAULT }
+                    ?.let { Locale.forLanguageTag(it) }
+                    ?: Locale.getDefault()
+                setAppLocale(this@MainActivity, locale)
+            }
+            val initializedDownloadUtil = withContext(Dispatchers.IO) { downloadUtil.get() }
+            setContent {
+                vivimusicApp(
+                    playerConnection = playerConnection,
+                    database = database,
+                    downloadUtil = initializedDownloadUtil,
+                    syncUtils = syncUtils,
+                )
+            }
+            isContentReady = true
+            playbackDependenciesReady.complete(Unit)
         }
     }
 
@@ -557,7 +567,7 @@ class MainActivity : ComponentActivity() {
 
                 val navController = rememberNavController()
                 val homeViewModel: HomeViewModel = hiltViewModel()
-                val homeViewModelLoading by homeViewModel.isLoading.collectAsState()
+                val homeViewModelLoading by homeViewModel.isLoading.collectAsStateWithLifecycle()
                 var showLoadingScreen by remember {
                     mutableStateOf(!isColdBootComplete)
                 }
@@ -565,20 +575,13 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(homeViewModelLoading) {
                     if (!homeViewModelLoading) {
                         if (showLoadingScreen) {
-                            delay(800L) // smooth breathing room for the animation transition
                             showLoadingScreen = false
                             isColdBootComplete = true
                         }
                     }
                 }
 
-                // Pre-warm HistoryViewModel at Activity scope so history data loads
-                // in background immediately — zero lag when user taps the history icon
-                hiltViewModel<HistoryViewModel>()
-                // Pre-warm SuggestionsViewModel at Activity scope so suggestions data loads
-                // in background immediately — zero lag when user opens the Search screen
-                hiltViewModel<SuggestionsViewModel>()
-                val accountImageUrl by homeViewModel.accountImageUrl.collectAsState()
+                val accountImageUrl by homeViewModel.accountImageUrl.collectAsStateWithLifecycle()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val (previousTab, setPreviousTab) = rememberSaveable { mutableStateOf("home") }
 
@@ -875,7 +878,7 @@ class MainActivity : ComponentActivity() {
 
 
                 val pauseListenHistory by rememberPreference(PauseListenHistoryKey, defaultValue = false)
-                val eventCount by database.eventCount().collectAsState(initial = 0)
+                val eventCount by database.eventCount().collectAsStateWithLifecycle(initialValue = 0)
                 val showHistoryButton = remember(pauseListenHistory, eventCount) {
                     !(pauseListenHistory && eventCount == 0)
                 }

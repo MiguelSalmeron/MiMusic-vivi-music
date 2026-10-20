@@ -33,7 +33,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -101,8 +101,8 @@ fun HistoryScreen(
     val menuState = LocalMenuState.current
     val haptic = LocalHapticFeedback.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    val isPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
-    val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val isPlaying by playerConnection.isEffectivelyPlaying.collectAsStateWithLifecycle()
+    val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
 
     var inSelectMode by rememberSaveable { mutableStateOf(false) }
     val selection = rememberSaveable(
@@ -135,11 +135,11 @@ fun HistoryScreen(
         BackHandler(onBack = onExitSelectionMode)
     }
 
-    val historySource by viewModel.historySource.collectAsState()
+    val historySource by viewModel.historySource.collectAsStateWithLifecycle()
 
-    val flatLocalItems by viewModel.flatLocalItems.collectAsState()
-    val flatRemoteItems by viewModel.flatRemoteItems.collectAsState()
-    val allEvents by viewModel.filteredFlatEvents.collectAsState()
+    val flatLocalItems by viewModel.flatLocalItems.collectAsStateWithLifecycle()
+    val flatRemoteItems by viewModel.flatRemoteItems.collectAsStateWithLifecycle()
+    val allEvents by viewModel.filteredFlatEvents.collectAsStateWithLifecycle()
 
     LaunchedEffect(query.text) {
         viewModel.searchQuery.value = query.text

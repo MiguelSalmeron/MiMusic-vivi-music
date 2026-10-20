@@ -184,6 +184,9 @@ val CrossfadeGaplessKey = booleanPreferencesKey("crossfadeGapless")
 
 val MaxImageCacheSizeKey = intPreferencesKey("maxImageCacheSize")
 val MaxSongCacheSizeKey = intPreferencesKey("maxSongCacheSize")
+val OfflineArtworkEnabledKey = booleanPreferencesKey("offlineArtworkEnabled")
+val OfflineArtworkWifiOnlyKey = booleanPreferencesKey("offlineArtworkWifiOnly")
+val OfflineArtworkMaxSizeKey = intPreferencesKey("offlineArtworkMaxSize")
 
 val PauseListenHistoryKey = booleanPreferencesKey("pauseListenHistory")
 val PauseSearchHistoryKey = booleanPreferencesKey("pauseSearchHistory")

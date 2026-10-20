@@ -4,6 +4,8 @@
  */
 
 package com.music.vivi.ui.screens
+
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
  
  import androidx.compose.foundation.ExperimentalFoundationApi
  import androidx.compose.foundation.combinedClickable
@@ -56,11 +58,11 @@ package com.music.vivi.ui.screens
 ) {
      val menuState = LocalMenuState.current
      val playerConnection = LocalPlayerConnection.current ?: return
-     val isPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
-     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+     val isPlaying by playerConnection.isEffectivelyPlaying.collectAsStateWithLifecycle()
+     val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
  
-     val title by viewModel.title.collectAsState()
-     val items by viewModel.items.collectAsState()
+     val title by viewModel.title.collectAsStateWithLifecycle()
+     val items by viewModel.items.collectAsStateWithLifecycle()
  
      val coroutineScope = rememberCoroutineScope()
      val gridItemSize by rememberEnumPreference(GridItemsSizeKey, GridItemSize.BIG)

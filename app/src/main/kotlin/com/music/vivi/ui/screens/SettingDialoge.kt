@@ -1,5 +1,7 @@
 package com.music.vivi.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -54,8 +56,8 @@ fun SettingDialoge(
     }
 
     val (accountEmail, _) = rememberPreference(AccountEmailKey, "")
-    val accountName by homeViewModel.accountName.collectAsState()
-    val accountImageUrl by homeViewModel.accountImageUrl.collectAsState()
+    val accountName by homeViewModel.accountName.collectAsStateWithLifecycle()
+    val accountImageUrl by homeViewModel.accountImageUrl.collectAsStateWithLifecycle()
 
     val (useLoginForBrowse, onUseLoginForBrowseChange) = rememberPreference(UseLoginForBrowse, true)
     val (ytmSync, onYtmSyncChange) = rememberPreference(YtmSyncKey, true)
@@ -63,17 +65,17 @@ fun SettingDialoge(
     val likedSongsFlow = remember(homeViewModel.database) {
         homeViewModel.database.likedSongsCount()
     }
-    val likedSongsCount by likedSongsFlow.collectAsState(initial = 0)
+    val likedSongsCount by likedSongsFlow.collectAsStateWithLifecycle(initialValue = 0)
 
     val playlistCountFlow = remember(homeViewModel.database) {
         homeViewModel.database.playlistsByNameAsc().map { it.size }
     }
-    val playlistCount by playlistCountFlow.collectAsState(initial = 0)
+    val playlistCount by playlistCountFlow.collectAsStateWithLifecycle(initialValue = 0)
 
     val albumCountFlow = remember(homeViewModel.database) {
         homeViewModel.database.albumsByNameAsc().map { it.size }
     }
-    val albumCount by albumCountFlow.collectAsState(initial = 0)
+    val albumCount by albumCountFlow.collectAsStateWithLifecycle(initialValue = 0)
 
     Dialog(
         onDismissRequest = onDismissRequest,
@@ -444,5 +446,4 @@ private fun SwitchOptionItem(
         )
     }
 }
-
 

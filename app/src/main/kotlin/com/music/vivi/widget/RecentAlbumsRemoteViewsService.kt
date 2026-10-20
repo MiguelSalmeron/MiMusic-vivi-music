@@ -7,7 +7,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
-import coil3.ImageLoader
+import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
@@ -37,7 +37,7 @@ class RecentAlbumsRemoteViewsFactory(
 
     private var albums: List<Album> = emptyList()
     private lateinit var database: MusicDatabase
-    private val imageLoader = ImageLoader.Builder(context).build()
+    private val imageLoader = context.imageLoader
 
     override fun onCreate() {
         val entryPoint = EntryPointAccessors.fromApplication(

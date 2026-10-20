@@ -17,6 +17,7 @@ import com.music.vivi.db.InternalDatabase
 import com.music.vivi.viewmodels.BackupRestoreViewModel
 import com.music.vivi.extensions.div
 import com.music.vivi.extensions.zipOutputStream
+import com.music.vivi.artwork.ArtworkBackup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import timber.log.Timber
@@ -84,6 +85,7 @@ object AutoBackupHelper {
                             inputStream.copyTo(outputStream)
                         }
                     }
+                    ArtworkBackup.write(context, outputStream)
                 }
             }
 

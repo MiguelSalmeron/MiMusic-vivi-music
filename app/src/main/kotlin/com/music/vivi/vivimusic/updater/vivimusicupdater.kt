@@ -60,10 +60,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.navigation.NavHostController
 import androidx.work.ExistingWorkPolicy
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import java.util.concurrent.TimeUnit
 import com.music.vivi.BuildConfig
 import com.music.vivi.R
 import coil3.compose.AsyncImage
@@ -341,6 +345,13 @@ fun UpdateScreen(navController: NavHostController) {
                                             val urlToDownload = currentStatus.apkUrl ?: "https://github.com/MiguelSalmeron/MiMusic-vivi-music/releases/download/${currentStatus.version}/vivi.apk"
                                             val downloadRequest = OneTimeWorkRequestBuilder<UpdateDownloadWorker>()
                                                 .setInputData(workDataOf("apk_url" to urlToDownload, "version" to currentStatus.version, "file_size" to currentStatus.size))
+                                                .setConstraints(
+                                                    Constraints.Builder()
+                                                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                                                        .setRequiresStorageNotLow(true)
+                                                        .build(),
+                                                )
+                                                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                                                 .addTag("update_download")
                                                 .build()
                                             WorkManager.getInstance(context).enqueueUniqueWork("update_download", ExistingWorkPolicy.REPLACE, downloadRequest)

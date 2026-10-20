@@ -7,6 +7,7 @@ package com.music.vivi.extensions
 
 import com.music.vivi.models.MediaMetadata
 import com.music.vivi.models.PersistQueue
+import com.music.vivi.models.PersistPlayerState
 import com.music.vivi.models.QueueData
 import com.music.vivi.models.QueueType
 import com.music.vivi.playback.queues.ListQueue
@@ -76,6 +77,15 @@ fun Queue.toPersistQueue(
             queueType = QueueType.LIST
         )
     }
+}
+
+fun PersistQueue.withPlayerState(state: PersistPlayerState?): PersistQueue {
+    if (items.isEmpty()) return copy(mediaItemIndex = 0, position = 0L)
+    val validState = state?.takeIf { it.currentMediaItemIndex in items.indices }
+    return copy(
+        mediaItemIndex = validState?.currentMediaItemIndex ?: mediaItemIndex.coerceIn(items.indices),
+        position = (validState?.currentPosition ?: position).coerceAtLeast(0L),
+    )
 }
 
 fun PersistQueue.toQueue(): Queue {

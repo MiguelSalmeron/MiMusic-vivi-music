@@ -12,6 +12,7 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.room.Room
+import com.music.vivi.artwork.ArtworkFileStore
 import com.music.vivi.constants.MaxSongCacheSizeKey
 import com.music.vivi.db.InternalDatabase
 import com.music.vivi.db.MusicDatabase
@@ -27,6 +28,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import okhttp3.OkHttpClient
 import javax.inject.Singleton
 
 @Module
@@ -53,6 +55,16 @@ object AppModule {
     ): InternalDatabase = Room
         .databaseBuilder(context, InternalDatabase::class.java, InternalDatabase.DB_NAME)
         .build()
+
+    @Singleton
+    @Provides
+    fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder().build()
+
+    @Singleton
+    @Provides
+    fun provideArtworkFileStore(
+        @ApplicationContext context: Context,
+    ): ArtworkFileStore = ArtworkFileStore(context)
 
     @Singleton
     @Provides

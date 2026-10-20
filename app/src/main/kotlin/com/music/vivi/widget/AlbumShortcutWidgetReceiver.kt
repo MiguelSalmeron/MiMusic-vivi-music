@@ -9,7 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.widget.RemoteViews
-import coil3.ImageLoader
+import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
@@ -88,12 +88,11 @@ class AlbumShortcutWidgetReceiver : AppWidgetProvider() {
                     val bitmap = album.album.thumbnailUrl?.let { url ->
                         withContext(Dispatchers.IO) {
                             try {
-                                val imageLoader = ImageLoader.Builder(context).build()
                                 val request = ImageRequest.Builder(context)
                                     .data(url)
                                     .allowHardware(false)
                                     .build()
-                                val result = imageLoader.execute(request)
+                                val result = context.imageLoader.execute(request)
                                 result.image?.toBitmap()
                             } catch (e: Exception) {
                                 null

@@ -70,7 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.CircularWavyProgressIndicator
@@ -123,7 +123,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.palette.graphics.Palette
-import coil3.ImageLoader
+import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
@@ -282,9 +282,9 @@ fun Lyrics(
     
     val scope = rememberCoroutineScope()
 
-    val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
-    val lyricsEntity by playerConnection.currentLyrics.collectAsState(initial = null)
-    val currentSong by playerConnection.currentSong.collectAsState(initial = null)
+    val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
+    val lyricsEntity by playerConnection.currentLyrics.collectAsStateWithLifecycle(initialValue = null)
+    val currentSong by playerConnection.currentSong.collectAsStateWithLifecycle(initialValue = null)
     val lyrics = remember(lyricsEntity) { lyricsEntity?.lyrics?.trim() }
 
     val playerBackground by rememberEnumPreference(
@@ -485,8 +485,8 @@ fun Lyrics(
         }
 
     // State for translation status
-    val translationStatus by LyricsTranslationHelper.status.collectAsState()
-    val hasActiveTranslations by LyricsTranslationHelper.hasActiveTranslations.collectAsState()
+    val translationStatus by LyricsTranslationHelper.status.collectAsStateWithLifecycle()
+    val hasActiveTranslations by LyricsTranslationHelper.hasActiveTranslations.collectAsStateWithLifecycle()
     
     // Track composition lifecycle
     DisposableEffect(Unit) {
@@ -863,13 +863,13 @@ fun Lyrics(
             }
         } else {
             while (isActive) {
-                delay(8)
                 val sliderPosition = sliderPositionProvider()
                 isSeeking = sliderPosition != null
                 val position = sliderPosition ?: playerConnection.player.currentPosition
                 currentPlaybackPosition = position
                 val lyricsOffset = currentSong?.song?.lyricsOffset ?: 0
                 currentLineIndex = findCurrentLineIndex(lines, position + lyricsOffset)
+                delay(if (isSeeking || playerConnection.player.isPlaying) 16 else 100)
             }
         }
     }
@@ -1809,7 +1809,7 @@ fun Lyrics(
                         }
                         val alignment = agentTextAlign
                         
-                        val romanizedTextState by item.romanizedTextFlow.collectAsState()
+                        val romanizedTextState by item.romanizedTextFlow.collectAsStateWithLifecycle()
                         val romanizedText = romanizedTextState
                         val isRomanizedAvailable = romanizedText != null
                         
@@ -2235,7 +2235,7 @@ fun Lyrics(
                                 
                                 // Translated text support for APPLE_V2
                                 if (hasActiveTranslations) {
-                                    val translatedText by item.translatedTextFlow.collectAsState()
+                                    val translatedText by item.translatedTextFlow.collectAsStateWithLifecycle()
                                     translatedText?.let { translated ->
                                         Text(
                                             text = translated,
@@ -2401,7 +2401,7 @@ fun Lyrics(
                         if (hasActiveTranslations && 
                             lyricsAnimationStyle != LyricsAnimationStyle.LYRICS_V2 && 
                             lyricsAnimationStyle != LyricsAnimationStyle.APPLE_V2) {
-                            val translatedText by item.translatedTextFlow.collectAsState()
+                            val translatedText by item.translatedTextFlow.collectAsStateWithLifecycle()
                             translatedText?.let { translated ->
                                 Text(
                                     text = translated,
@@ -2676,9 +2676,8 @@ fun Lyrics(
             if (coverUrl != null) {
                 withContext(Dispatchers.IO) {
                     try {
-                        val loader = ImageLoader(context)
                         val req = ImageRequest.Builder(context).data(coverUrl).allowHardware(false).build()
-                        val result = loader.execute(req)
+                        val result = context.imageLoader.execute(req)
                         val bmp = result.image?.toBitmap()
                         if (bmp != null) {
                             val palette = Palette.from(bmp).generate()

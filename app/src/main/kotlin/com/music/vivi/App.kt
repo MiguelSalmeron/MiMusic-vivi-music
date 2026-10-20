@@ -15,12 +15,18 @@ import androidx.datastore.preferences.core.edit
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import com.music.vivi.artwork.ArtworkFileStore
+import com.music.vivi.artwork.ArtworkRepository
+import com.music.vivi.artwork.ArtworkWorkScheduler
+import com.music.vivi.artwork.OfflineArtworkStringMapper
+import com.music.vivi.artwork.OfflineArtworkUriMapper
 import com.music.innertube.YouTube
 import com.music.innertube.models.IpVersion
 import com.music.innertube.models.YouTubeLocale
@@ -55,6 +61,7 @@ import java.util.Locale
 import javax.inject.Inject
 
 @HiltAndroidApp
+@OptIn(DelicateCoilApi::class)
 class App : Application(), SingletonImageLoader.Factory {
 
     @Volatile
@@ -64,12 +71,19 @@ class App : Application(), SingletonImageLoader.Factory {
     @ApplicationScope
     lateinit var applicationScope: CoroutineScope
 
+    @Inject
+    lateinit var artworkFileStore: ArtworkFileStore
+
+    @Inject
+    lateinit var artworkRepository: ArtworkRepository
+
     override fun onCreate() {
         super.onCreate()
         context = this
 
         // Start preferences cache immediately
         ViviPrefCache.start(this)
+        artworkRepository.startEligibilityObserver(applicationScope)
 
         // Install crash handler first
         CrashHandler.install(this)
@@ -77,17 +91,39 @@ class App : Application(), SingletonImageLoader.Factory {
         // Initialize cipher deobfuscator for WEB_REMIX streaming
         CipherDeobfuscator.initialize(this)
 
-        Timber.plant(Timber.DebugTree())
+        if (BuildConfig.DEBUG) Timber.plant(Timber.DebugTree())
 
-        // Preload max image cache size asynchronously on IO dispatcher to avoid blocking the main thread during image loader init
         applicationScope.launch(Dispatchers.IO) {
-            maxImageCacheSize = dataStore.data.map { it[MaxImageCacheSizeKey] ?: 512 }.first()
+            dataStore.data
+                .map { it[MaxImageCacheSizeKey] ?: 512 }
+                .distinctUntilChanged()
+                .collect { size ->
+                    if (maxImageCacheSize != size) {
+                        maxImageCacheSize = size
+                        SingletonImageLoader.reset()
+                    }
+                }
         }
 
         // تهيئة إعدادات التطبيق عند الإقلاع
         applicationScope.launch {
             initializeSettings()
             observeSettingsChanges()
+        }
+
+        applicationScope.launch {
+            dataStore.data
+                .map {
+                    Pair(
+                        it[OfflineArtworkEnabledKey] ?: true,
+                        it[OfflineArtworkWifiOnlyKey] ?: true,
+                    )
+                }
+                .distinctUntilChanged()
+                .collect { (enabled, wifiOnly) ->
+                    if (enabled) ArtworkWorkScheduler.enable(this@App, wifiOnly)
+                    else ArtworkWorkScheduler.disable(this@App)
+                }
         }
     }
 
@@ -273,6 +309,10 @@ class App : Application(), SingletonImageLoader.Factory {
         return ImageLoader.Builder(this).apply {
             crossfade(true)
             allowHardware(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+            components {
+                add(OfflineArtworkStringMapper(artworkFileStore))
+                add(OfflineArtworkUriMapper(artworkFileStore))
+            }
             // Memory cache for fast image loading (prevents network requests on recomposition)
             memoryCache {
                 MemoryCache.Builder()

@@ -66,7 +66,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -106,6 +106,9 @@ import androidx.compose.ui.util.fastForEachIndexed
 import androidx.compose.ui.util.fastForEachReversed
 import androidx.compose.ui.util.fastSumBy
 import androidx.core.content.FileProvider
+import com.music.vivi.artwork.ArtworkRepositories
+import com.music.vivi.artwork.ArtworkWorkScheduler
+import com.music.vivi.db.entities.ArtworkOwnerType
 import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.viewModelScope
@@ -182,11 +185,11 @@ fun LocalPlaylistScreen(
     val database = LocalDatabase.current
     val haptic = LocalHapticFeedback.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    val isPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
-    val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val isPlaying by playerConnection.isEffectivelyPlaying.collectAsStateWithLifecycle()
+    val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
 
-    val playlist by viewModel.playlist.collectAsState()
-    val songs by viewModel.playlistSongs.collectAsState()
+    val playlist by viewModel.playlist.collectAsStateWithLifecycle()
+    val songs by viewModel.playlistSongs.collectAsStateWithLifecycle()
     val mutableSongs = remember { mutableStateListOf<PlaylistSong>() }
     val playlistLength =
         remember(songs) {
@@ -946,12 +949,12 @@ fun LocalPlaylistHeader(
         withContext(Dispatchers.IO) {
             when {
                 playlist.playlist.browseId == null -> {
-                    overrideThumbnail.value = uri.toString()
+                    val storedUri = ArtworkRepositories.get(context)
+                        .importCustomPlaylistCover(playlist.playlist.id, uri)
+                    overrideThumbnail.value = storedUri.toString()
                     isCustomThumbnail = true
-
-                    // Update the database with the new thumbnail
                     database.query {
-                        update(playlist.playlist.copy(thumbnailUrl = uri.toString()))
+                        update(playlist.playlist.copy(thumbnailUrl = storedUri.toString()))
                     }
                 }
 
@@ -963,11 +966,15 @@ fun LocalPlaylistHeader(
                     ).onSuccess { newThumbnailUrl ->
                         overrideThumbnail.value = newThumbnailUrl
                         isCustomThumbnail = true
-
-                        // Update the database with the new thumbnail URL
                         database.query {
                             update(playlist.playlist.copy(thumbnailUrl = newThumbnailUrl))
                         }
+                        ArtworkRepositories.get(context).register(
+                            ArtworkOwnerType.PLAYLIST,
+                            playlist.playlist.id,
+                            newThumbnailUrl,
+                        )
+                        ArtworkWorkScheduler.enqueueDownload(context)
                     }.onFailure {
                         if (it is ClientRequestException) {
                             snackbarHostState.showSnackbar("${it.response.status.value} ${it.response.status.description}")
@@ -1084,6 +1091,12 @@ fun LocalPlaylistHeader(
                                                             database.query {
                                                                 update(playlist.playlist.copy(thumbnailUrl = null))
                                                             }
+                                                            scope.launch(Dispatchers.IO) {
+                                                                ArtworkRepositories.get(context).removeOwner(
+                                                                    ArtworkOwnerType.PLAYLIST,
+                                                                    playlist.playlist.id,
+                                                                )
+                                                            }
                                                         }
                                                         else -> {
                                                             scope.launch(Dispatchers.IO) {
@@ -1147,6 +1160,12 @@ fun LocalPlaylistHeader(
                                                             overrideThumbnail.value = null
                                                             database.query {
                                                                 update(playlist.playlist.copy(thumbnailUrl = null))
+                                                            }
+                                                            scope.launch(Dispatchers.IO) {
+                                                                ArtworkRepositories.get(context).removeOwner(
+                                                                    ArtworkOwnerType.PLAYLIST,
+                                                                    playlist.playlist.id,
+                                                                )
                                                             }
                                                         }
                                                         else -> {

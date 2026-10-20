@@ -21,6 +21,7 @@ import com.music.vivi.extensions.div
 import com.music.vivi.extensions.tryOrNull
 import com.music.vivi.extensions.zipInputStream
 import com.music.vivi.extensions.zipOutputStream
+import com.music.vivi.artwork.ArtworkBackup
 import com.music.vivi.playback.MusicService
 import com.music.vivi.playback.MusicService.Companion.PERSISTENT_QUEUE_FILE
 import com.music.vivi.utils.reportException
@@ -67,6 +68,7 @@ class BackupRestoreViewModel @Inject constructor(
                         outputStream.putNextEntry(ZipEntry(InternalDatabase.DB_NAME))
                         inputStream.copyTo(outputStream)
                     }
+                    ArtworkBackup.write(context, outputStream)
                 }
             }
         }.onSuccess {
@@ -135,7 +137,7 @@ class BackupRestoreViewModel @Inject constructor(
                                 }
                                 Timber.tag("RESTORE").i("DB overwrite complete")
                             }
-                            else -> {
+                            else -> if (!ArtworkBackup.restore(context, entry.name, inputStream)) {
                                 Timber.tag("RESTORE").i("Skipping unexpected entry: ${entry.name}")
                             }
                         }

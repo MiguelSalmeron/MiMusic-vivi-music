@@ -2,6 +2,7 @@ package com.music.vivi.vivimusic.release
 
 import android.content.Context
 import androidx.work.Constraints
+import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -13,8 +14,9 @@ import com.music.innertube.models.AlbumItem
 import com.music.innertube.models.SongItem
 import com.music.vivi.constants.NewReleaseNotificationsKey
 import com.music.vivi.constants.TasteBasedReleaseNotificationsKey
-import com.music.vivi.db.InternalDatabase
+import com.music.vivi.di.WidgetEntryPoint
 import com.music.vivi.utils.dataStore
+import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.flow.first
 import timber.log.Timber
 import java.time.LocalDateTime
@@ -49,7 +51,10 @@ class NewReleaseCheckWorker(
             return Result.success()
         }
 
-        val database = InternalDatabase.newInstance(context)
+        val database = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            WidgetEntryPoint::class.java,
+        ).database()
 
         try {
             // Build deduplicated artist list from enabled sources
@@ -60,7 +65,7 @@ class NewReleaseCheckWorker(
                 bookmarked
                     .filter { it.artist.isYouTubeArtist && !it.artist.isPrivatelyOwnedArtist }
                     .forEach { artist ->
-                        artistMap[artist.id] = Pair(artist.artist.name ?: "Unknown", artist.id)
+                        artistMap[artist.id] = Pair(artist.artist.name, artist.id)
                     }
                 Timber.tag(TAG).d("Added %d bookmarked artists", artistMap.size)
             }
@@ -81,7 +86,7 @@ class NewReleaseCheckWorker(
                     .filter { it.artist.isYouTubeArtist && !it.artist.isPrivatelyOwnedArtist }
                     .forEach { artist ->
                         if (!artistMap.containsKey(artist.id)) {
-                            artistMap[artist.id] = Pair(artist.artist.name ?: "Unknown", artist.id)
+                            artistMap[artist.id] = Pair(artist.artist.name, artist.id)
                             addedCount++
                         }
                     }
@@ -95,7 +100,12 @@ class NewReleaseCheckWorker(
 
             Timber.tag(TAG).d("Checking releases for %d total artists", artistMap.size)
 
-            for ((artistId, artistInfo) in artistMap) {
+            val artists = artistMap.entries.sortedBy { it.key }
+            val start = prefs.getInt(CURSOR_KEY, 0).mod(artists.size)
+            val batchSize = minOf(MAX_ARTISTS_PER_RUN, artists.size)
+            val selected = List(batchSize) { artists[(start + it).mod(artists.size)] }
+
+            for ((artistId, artistInfo) in selected) {
                 val artistName = artistInfo.first
                 Timber.tag(TAG).d("Checking releases for artist: %s (%s)", artistName, artistId)
 
@@ -192,43 +202,54 @@ class NewReleaseCheckWorker(
                 }
             }
 
+            prefs.edit().putInt(CURSOR_KEY, (start + batchSize).mod(artists.size)).apply()
             return Result.success()
         } catch (e: Exception) {
             Timber.tag(TAG).e(e, "Error occurred during release check work")
             return Result.retry()
-        } finally {
-            database.close()
         }
     }
 
     companion object {
         private const val TAG = "NewReleaseCheckWorker"
-        const val UNIQUE_WORK_NAME = "NewReleaseCheckWork"
+        const val UNIQUE_WORK_NAME = "NewReleaseCheckWorkV2"
+        private const val LEGACY_WORK_NAME = "NewReleaseCheckWork"
+        private const val CURSOR_KEY = "artist_cursor"
+        private const val MAX_ARTISTS_PER_RUN = 50
 
         fun schedule(context: Context) {
             Timber.tag(TAG).d("Enqueuing periodic release check worker")
+            val manager = WorkManager.getInstance(context)
+            manager.cancelUniqueWork(LEGACY_WORK_NAME)
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiresBatteryNotLow(true)
                 .build()
 
             val workRequest = PeriodicWorkRequestBuilder<NewReleaseCheckWorker>(
-                15, TimeUnit.MINUTES
+                24,
+                TimeUnit.HOURS,
+                6,
+                TimeUnit.HOURS,
             )
                 .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.HOURS)
                 .addTag(UNIQUE_WORK_NAME)
                 .build()
 
-            // UPDATE replaces any previously-stuck/misconfigured periodic work and resets the timer.
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            manager.enqueueUniquePeriodicWork(
                 UNIQUE_WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
+                ExistingPeriodicWorkPolicy.KEEP,
                 workRequest
             )
         }
 
         fun cancel(context: Context) {
             Timber.tag(TAG).d("Cancelling periodic release check worker")
-            WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_WORK_NAME)
+            WorkManager.getInstance(context).apply {
+                cancelUniqueWork(UNIQUE_WORK_NAME)
+                cancelUniqueWork(LEGACY_WORK_NAME)
+            }
         }
 
         /**

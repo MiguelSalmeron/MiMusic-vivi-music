@@ -10,7 +10,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.DrawableRes
-import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -28,13 +27,13 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.SettableFuture
 import com.music.innertube.YouTube
 import com.music.innertube.models.PlaylistItem
 import com.music.innertube.models.SongItem
 import com.music.innertube.models.filterExplicit
 import com.music.innertube.models.filterVideoSongs
 import com.music.vivi.R
+import com.music.vivi.artwork.ArtworkFileStore
 import com.music.vivi.constants.HideExplicitKey
 import com.music.vivi.constants.HideVideoSongsKey
 import com.music.vivi.constants.MediaSessionConstants
@@ -51,12 +50,12 @@ import com.music.vivi.utils.reportException
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
-import kotlinx.coroutines.plus
 import javax.inject.Inject
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -66,8 +65,9 @@ constructor(
     @ApplicationContext val context: Context,
     val database: MusicDatabase,
     val downloadUtil: DownloadUtil,
+    private val artworkFileStore: ArtworkFileStore,
 ) : MediaLibrarySession.Callback {
-    private val scope = CoroutineScope(Dispatchers.Main) + Job()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     lateinit var service: MusicService
     var toggleLike: () -> Unit = {}
     var toggleStartRadio: () -> Unit = {}
@@ -114,7 +114,9 @@ constructor(
         mediaSession: MediaSession,
         controller: MediaSession.ControllerInfo
     ): ListenableFuture<MediaItemsWithStartPosition> {
-        return SettableFuture.create<MediaItemsWithStartPosition>()
+        return scope.future {
+            service.awaitPlaybackResumption()
+        }
     }
 
     override fun onGetLibraryRoot(
@@ -155,7 +157,7 @@ constructor(
                                     artist.songCount,
                                     artist.songCount
                                 ),
-                                artist.artist.thumbnailUrl?.toUri(),
+                                artist.artist.thumbnailUrl.artworkUri(),
                                 MediaMetadata.MEDIA_TYPE_ARTIST,
                                 singleItemStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_CATEGORY_LIST_ITEM,
                             )
@@ -169,7 +171,7 @@ constructor(
                                 album.artists.joinToString {
                                     it.name
                                 },
-                                album.album.thumbnailUrl?.toUri(),
+                                album.album.thumbnailUrl.artworkUri(),
                                 MediaMetadata.MEDIA_TYPE_ALBUM,
                                 singleItemStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM,
                             )
@@ -664,7 +666,7 @@ constructor(
                                 artist.songCount,
                                 artist.songCount
                             ),
-                            artist.artist.thumbnailUrl?.toUri(),
+                            artist.artist.thumbnailUrl.artworkUri(),
                             MediaMetadata.MEDIA_TYPE_ARTIST,
                             singleItemStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_CATEGORY_LIST_ITEM,
                         )
@@ -683,7 +685,7 @@ constructor(
                             "${MusicService.ALBUM}/${album.id}",
                             album.album.title,
                             album.artists.joinToString { it.name },
-                            album.album.thumbnailUrl?.toUri(),
+                            album.album.thumbnailUrl.artworkUri(),
                             MediaMetadata.MEDIA_TYPE_ALBUM,
                             singleItemStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM,
                         )
@@ -803,7 +805,7 @@ constructor(
             songCount,
             songCount
         ),
-        thumbnails.firstOrNull()?.toUri(),
+        thumbnails.firstOrNull().artworkUri(),
         MediaMetadata.MEDIA_TYPE_PLAYLIST,
         singleItemStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM,
     )
@@ -812,7 +814,7 @@ constructor(
         "${MusicService.YOUTUBE_PLAYLIST}/$id",
         title,
         author?.name ?: "YouTube Music",
-        thumbnail?.toUri(),
+        thumbnail.artworkUri(),
         MediaMetadata.MEDIA_TYPE_PLAYLIST,
         singleItemStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM,
     )
@@ -870,7 +872,7 @@ constructor(
                     .setTitle(song.title)
                     .setSubtitle(artists.joinToString { it.name })
                     .setArtist(artists.joinToString { it.name })
-                    .setArtworkUri(song.thumbnailUrl?.toUri())
+                    .setArtworkUri(song.thumbnailUrl.artworkUri())
                     .setIsPlayable(isPlayable)
                     .setIsBrowsable(isBrowsable)
                     .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -886,7 +888,7 @@ constructor(
                 .setTitle(title)
                 .setSubtitle(artists.joinToString(", ") { it.name })
                 .setArtist(artists.joinToString(", ") { it.name })
-                .setArtworkUri(thumbnail.toUri())
+                .setArtworkUri(thumbnail.artworkUri())
                 .setIsPlayable(true)
                 .setIsBrowsable(false)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -918,6 +920,10 @@ constructor(
     private fun playableMediaItemExtras() = contentStyleExtras(
         singleItemStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM,
     )
+
+    fun release() = scope.cancel()
+
+    private fun String?.artworkUri(): Uri? = this?.let(artworkFileStore::resolveUri)
 
     private fun contentStyleExtras(
         browsableStyle: Int? = null,

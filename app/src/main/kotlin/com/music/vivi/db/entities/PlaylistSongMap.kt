@@ -5,9 +5,9 @@
 
 package com.music.vivi.db.entities
 
-import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(
@@ -26,11 +26,17 @@ import androidx.room.PrimaryKey
             onDelete = ForeignKey.CASCADE,
         ),
     ],
+    indices = [
+        Index(value = ["playlistId"]),
+        Index(value = ["songId"]),
+        Index(value = ["playlistId", "position"]),
+        Index(value = ["playlistId", "songId"]),
+    ],
 )
 data class PlaylistSongMap(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
-    @ColumnInfo(index = true) val playlistId: String,
-    @ColumnInfo(index = true) val songId: String,
+    val playlistId: String,
+    val songId: String,
     val position: Int = 0,
     val setVideoId: String? = null,
 )

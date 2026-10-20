@@ -33,7 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -128,7 +128,7 @@ fun PlaylistConfigureScreen(
     onPlaylistSelected: (Playlist) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    val allPlaylists by playlistsFlow.collectAsState(initial = emptyList())
+    val allPlaylists by playlistsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val filteredPlaylists = remember(searchQuery, allPlaylists) {
         if (searchQuery.trim().isEmpty()) {

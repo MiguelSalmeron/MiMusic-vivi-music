@@ -7,14 +7,10 @@
 
 package com.music.vivi.playback
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -26,7 +22,6 @@ import android.media.audiofx.LoudnessEnhancer
 import android.net.ConnectivityManager
 import android.os.Binder
 import android.os.Build
-import androidx.core.app.NotificationCompat
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
 import androidx.datastore.preferences.core.edit
@@ -67,13 +62,11 @@ import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.mp4.FragmentedMp4Extractor
 import androidx.media3.extractor.mp4.Mp4Extractor
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
-import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.MoreExecutors
 import com.music.innertube.YouTube
 import com.music.innertube.models.SongItem
 import com.music.innertube.models.WatchEndpoint
@@ -132,6 +125,7 @@ import com.music.vivi.constants.PreventDuplicateTracksInQueueKey
 import com.music.vivi.constants.SimilarContent
 import com.music.vivi.constants.SkipSilenceInstantKey
 import com.music.vivi.constants.SkipSilenceKey
+import com.music.vivi.constants.StopMusicOnTaskClearKey
 import com.music.vivi.constants.IpVersionKey
 import com.music.innertube.models.IpVersion
 import com.music.innertube.models.YouTubeClient
@@ -145,6 +139,7 @@ import com.music.vivi.db.entities.FormatEntity
 import com.music.vivi.db.entities.LyricsEntity
 import com.music.vivi.db.entities.RelatedSongMap
 import com.music.vivi.db.entities.Song
+import com.music.vivi.di.ApplicationScope
 import com.music.vivi.di.DownloadCache
 import com.music.vivi.di.PlayerCache
 import com.music.vivi.eq.EqualizerService
@@ -162,6 +157,7 @@ import com.music.vivi.extensions.toEnum
 import com.music.vivi.extensions.toMediaItem
 import com.music.vivi.extensions.toPersistQueue
 import com.music.vivi.extensions.toQueue
+import com.music.vivi.extensions.withPlayerState
 import com.music.vivi.lyrics.LyricsHelper
 import com.music.vivi.models.PersistPlayerState
 import com.music.vivi.models.PersistQueue
@@ -172,10 +168,6 @@ import com.music.vivi.playback.queues.Queue
 import com.music.vivi.playback.queues.YouTubeQueue
 import com.music.vivi.playback.queues.filterExplicit
 import com.music.vivi.playback.queues.filterVideoSongs
-import coil3.imageLoader
-import coil3.request.CachePolicy
-import coil3.request.ImageRequest
-import coil3.request.allowHardware
 import com.music.vivi.utils.CoilBitmapLoader
 import com.music.vivi.utils.DiscordRPC
 import com.music.vivi.utils.NetworkConnectivityObserver
@@ -185,6 +177,7 @@ import com.music.vivi.utils.YTPlayerUtils
 import com.music.vivi.utils.dataStore
 import com.music.vivi.utils.get
 import com.music.vivi.utils.reportException
+import com.music.vivi.utils.ViviPrefCache
 import com.music.vivi.widget.vivimusicWidgetManager
 import com.music.vivi.widget.MusicWidgetReceiver
 import dagger.hilt.android.AndroidEntryPoint
@@ -193,6 +186,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -207,13 +201,18 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import timber.log.Timber
 import java.io.ObjectInputStream
 import java.io.ObjectOutputStream
+import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.LocalDateTime
 import javax.inject.Inject
 import kotlin.coroutines.coroutineContext
@@ -253,12 +252,37 @@ class MusicService :
     @Inject
     lateinit var listenTogetherManager: com.music.vivi.listentogether.ListenTogetherManager
 
+    @Inject
+    lateinit var httpClient: OkHttpClient
+
+    @Inject
+    @ApplicationScope
+    lateinit var applicationScope: CoroutineScope
+
+    private val playbackHttpClient by lazy {
+        httpClient.newBuilder()
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    val addresses = Dns.SYSTEM.lookup(hostname)
+                    return when (ipVersion) {
+                        IpVersion.IPV4 -> addresses.filter { it is Inet4Address }.ifEmpty { addresses }
+                        IpVersion.IPV6 -> addresses.filter { it is Inet6Address }.ifEmpty { addresses }
+                        IpVersion.AUTO -> addresses
+                    }
+                }
+            })
+            .proxy(YouTube.proxy)
+            .proxyAuthenticator { _, response ->
+                YouTube.proxyAuth?.let { auth ->
+                    response.request.newBuilder()
+                        .header("Proxy-Authorization", auth)
+                        .build()
+                } ?: response.request
+            }
+            .build()
+    }
+
     private lateinit var audioManager: AudioManager
-    // Wi-Fi Lock: Prevents modern Wi-Fi 6/7 routers from putting the Wi-Fi chip into
-    // low-power sleep mode while music is actively streaming in the background.
-    // Without this, the router's power-saving protocol (Target Wake Time) causes
-    // packet delays, leading to audio buffering or playback stopping after the screen turns off.
-    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var lastAudioFocusState = AudioManager.AUDIOFOCUS_NONE
     private var wasPlayingBeforeAudioFocusLoss = false
@@ -290,7 +314,8 @@ class MusicService :
         }
     }
 
-    private var scope = CoroutineScope(Dispatchers.Main) + Job()
+    private val serviceJob = SupervisorJob()
+    private val scope = CoroutineScope(serviceJob + Dispatchers.Main.immediate)
 
     private var cachedPersistentQueue = true
     private var cachedRepeatMode = Player.REPEAT_MODE_OFF
@@ -300,8 +325,12 @@ class MusicService :
     private var cachedSkipSilenceInstant = false
     private var cachedAudioOffload = false
     private var cachedCrossfadeEnabled = false
+    private var cachedStopMusicOnTaskClear = false
 
     private var queueSaveJob: Job? = null
+    private var persistenceWriteJob: Job? = null
+    private var stateWriteJob: Job? = null
+    private val persistenceMutex = Mutex()
 
     private val binder = MusicBinder()
 
@@ -319,6 +348,9 @@ class MusicService :
     private lateinit var ipVersion: IpVersion
 
     private var currentQueue: Queue = EmptyQueue
+    private var queueRestoreJob: Job? = null
+    private var queueLoadJob: Job? = null
+    private var manualRetryJob: Job? = null
     var queueTitle: String? = null
 
     val currentMediaMetadata = MutableStateFlow<com.music.vivi.models.MediaMetadata?>(null)
@@ -488,20 +520,15 @@ class MusicService :
         super.onCreate()
         isRunning = true
 
-        // Load initial settings synchronously once at startup
-        try {
-            val initialPrefs = runBlocking { dataStore.data.first() }
-            cachedPersistentQueue = initialPrefs[PersistentQueueKey] ?: true
-            cachedRepeatMode = initialPrefs[RepeatModeKey] ?: Player.REPEAT_MODE_OFF
-            cachedShuffleMode = initialPrefs[ShuffleModeKey] ?: false
-            cachedRememberShuffleAndRepeat = initialPrefs[RememberShuffleAndRepeatKey] ?: true
-            cachedSkipSilence = initialPrefs[SkipSilenceKey] ?: false
-            cachedSkipSilenceInstant = initialPrefs[SkipSilenceInstantKey] ?: false
-            cachedAudioOffload = initialPrefs[AudioOffload] ?: false
-            cachedCrossfadeEnabled = initialPrefs[CrossfadeEnabledKey] ?: false
-        } catch (e: Exception) {
-            // Use defaults if failed to read
-        }
+        cachedPersistentQueue = ViviPrefCache.get(PersistentQueueKey) ?: true
+        cachedRepeatMode = ViviPrefCache.get(RepeatModeKey) ?: Player.REPEAT_MODE_OFF
+        cachedShuffleMode = ViviPrefCache.get(ShuffleModeKey) ?: false
+        cachedRememberShuffleAndRepeat = ViviPrefCache.get(RememberShuffleAndRepeatKey) ?: true
+        cachedSkipSilence = ViviPrefCache.get(SkipSilenceKey) ?: false
+        cachedSkipSilenceInstant = ViviPrefCache.get(SkipSilenceInstantKey) ?: false
+        cachedAudioOffload = ViviPrefCache.get(AudioOffload) ?: false
+        cachedCrossfadeEnabled = ViviPrefCache.get(CrossfadeEnabledKey) ?: false
+        cachedStopMusicOnTaskClear = ViviPrefCache.get(StopMusicOnTaskClearKey) ?: false
 
         // Keep values synchronized with future changes asynchronously
         scope.launch {
@@ -514,6 +541,7 @@ class MusicService :
                 cachedSkipSilenceInstant = prefs[SkipSilenceInstantKey] ?: false
                 cachedAudioOffload = prefs[AudioOffload] ?: false
                 cachedCrossfadeEnabled = prefs[CrossfadeEnabledKey] ?: false
+                cachedStopMusicOnTaskClear = prefs[StopMusicOnTaskClearKey] ?: false
             }
         }
 
@@ -522,34 +550,6 @@ class MusicService :
 
         // 3. Connect the processor to the service
         // handled in createExoPlayer
-
-        try {
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    getString(R.string.music_player),
-                    NotificationManager.IMPORTANCE_LOW
-                )
-            )
-            val pending = PendingIntent.getActivity(
-                this,
-                0,
-                Intent(this, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE
-            )
-            val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle(getString(R.string.music_player))
-                .setContentText("")
-                .setSmallIcon(R.drawable.vivimusicnotification)  //vivimusicnotification
-                .setContentIntent(pending)
-                .setOngoing(true)
-                .build()
-            startForeground(NOTIFICATION_ID, notification)
-        } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "Failed to create foreground notification")
-            reportException(e)
-        }
 
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider(
@@ -575,6 +575,7 @@ class MusicService :
         setupAudioFocusRequest()
 
         mediaLibrarySessionCallback.apply {
+            service = this@MusicService
             toggleLike = ::toggleLike
             toggleStartRadio = ::toggleStartRadio
             toggleLibrary = ::toggleLibrary
@@ -589,19 +590,15 @@ class MusicService :
                         Intent(this, MainActivity::class.java),
                         PendingIntent.FLAG_IMMUTABLE,
                     ),
-                ).setBitmapLoader(CoilBitmapLoader(this, scope))
+                ).setBitmapLoader(CacheBitmapLoader(CoilBitmapLoader(this, scope)))
                 .build()
+        addSession(mediaSession)
         player.repeatMode = dataStore.get(RepeatModeKey, REPEAT_MODE_OFF)
 
         // Restore shuffle mode if remember option is enabled
         if (dataStore.get(RememberShuffleAndRepeatKey, true)) {
             player.shuffleModeEnabled = dataStore.get(ShuffleModeKey, false)
         }
-
-        // Keep a connected controller so that notification works
-        val sessionToken = SessionToken(this, ComponentName(this, MusicService::class.java))
-        val controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
-        controllerFuture.addListener({ controllerFuture.get() }, MoreExecutors.directExecutor())
 
         connectivityManager = getSystemService()!!
         connectivityObserver = NetworkConnectivityObserver(this)
@@ -975,99 +972,63 @@ class MusicService :
             }
 
         if (dataStore.get(PersistentQueueKey, true)) {
-            val queueFile = filesDir.resolve(PERSISTENT_QUEUE_FILE)
-            if (queueFile.exists()) {
-                runCatching {
-                    queueFile.inputStream().use { fis ->
-                        ObjectInputStream(fis).use { oos ->
-                            oos.readObject() as PersistQueue
-                        }
+            queueRestoreJob = scope.launch {
+                val (restoredQueue, restoredState, restoredAutomix) = withContext(Dispatchers.IO) {
+                    persistenceMutex.withLock {
+                        val queue = readPersistedObject<PersistQueue>(PERSISTENT_QUEUE_FILE)
+                        val state = readPersistedObject<PersistPlayerState>(PERSISTENT_PLAYER_STATE_FILE)
+                        val automix = readPersistedObject<PersistQueue>(PERSISTENT_AUTOMIX_FILE)
+                        Triple(
+                            queue?.withPlayerState(state)?.toQueue(),
+                            state,
+                            automix?.items?.map { it.toMediaItem() }.orEmpty(),
+                        )
                     }
-                }.onSuccess { queue ->
-                    runCatching {
-                        // Convert back to proper queue type
-                        val restoredQueue = queue.toQueue()
-                        // Wait for player initialization before playing
-                        scope.launch {
-                            playerInitialized.first { it }
-                            if (isActive) {
-                                playQueue(
-                                    queue = restoredQueue,
-                                    playWhenReady = false,
-                                )
-                            }
-                        }
-                    }.onFailure { error ->
-                        Timber.tag(TAG).w(error, "Failed to restore persisted queue, clearing data")
-                        clearPersistedQueueFiles()
-                    }
-                }.onFailure { error ->
-                    Timber.tag(TAG).w(error, "Failed to read persisted queue, clearing data")
-                    clearPersistedQueueFiles()
                 }
-            }
-
-            val automixFile = filesDir.resolve(PERSISTENT_AUTOMIX_FILE)
-            if (automixFile.exists()) {
-                runCatching {
-                    automixFile.inputStream().use { fis ->
-                        ObjectInputStream(fis).use { oos ->
-                            oos.readObject() as PersistQueue
-                        }
-                    }
-                }.onSuccess { queue ->
-                    runCatching {
-                        automixItems.value = queue.items.map { it.toMediaItem() }
-                    }.onFailure { error ->
-                        Timber.tag(TAG).w(error, "Failed to restore automix queue, clearing data")
-                        clearPersistedQueueFiles()
-                    }
-                }.onFailure { error ->
-                    Timber.tag(TAG).w(error, "Failed to read automix queue, clearing data")
-                    clearPersistedQueueFiles()
+                if (currentQueue !== EmptyQueue || player.mediaItemCount != 0) return@launch
+                automixItems.value = restoredAutomix
+                restoredState?.volume?.takeIf { it.isFinite() }?.let {
+                    playerVolume.value = it.coerceIn(0f, 1f)
                 }
-            }
-
-            // Restore player state
-            val playerStateFile = filesDir.resolve(PERSISTENT_PLAYER_STATE_FILE)
-            if (playerStateFile.exists()) {
-                runCatching {
-                    playerStateFile.inputStream().use { fis ->
-                        ObjectInputStream(fis).use { oos ->
-                            oos.readObject() as PersistPlayerState
-                        }
-                    }
-                }.onSuccess { playerState ->
-                    // Restore player settings after queue is loaded
-                    scope.launch {
-                        delay(1000) // Wait for queue to be loaded
-                        // Don't restore repeat/shuffle from playerState as they are already set from DataStore (source of truth)
-                        // player.repeatMode = playerState.repeatMode
-                        // player.shuffleModeEnabled = playerState.shuffleModeEnabled
-                        playerVolume.value = playerState.volume
-
-                        // Restore position if it's still valid
-                        if (playerState.currentMediaItemIndex < player.mediaItemCount) {
-                            player.seekTo(playerState.currentMediaItemIndex, playerState.currentPosition)
-                        }
-                    }
-                }.onFailure { error ->
-                    Timber.tag(TAG).w(error, "Failed to read player state, clearing data")
-                    clearPersistedQueueFiles()
+                if (restoredQueue != null) {
+                    playQueue(restoredQueue, playWhenReady = false)
                 }
             }
         }
 
-        // Save queue periodically to prevent queue loss from crash or force kill
         scope.launch {
             while (isActive) {
-                val delayDuration = if (player.isPlaying) 15.seconds else 45.seconds
-                delay(delayDuration)
-                if (cachedPersistentQueue) {
-                    saveQueueToDisk()
+                delay(30.seconds)
+                if (cachedPersistentQueue && player.isPlaying) {
+                    savePlayerStateToDisk()
                 }
             }
         }
+    }
+
+    private inline fun <reified T> readPersistedObject(name: String): T? {
+        val file = filesDir.resolve(name)
+        if (!file.exists()) return null
+        return runCatching {
+            ObjectInputStream(file.inputStream().buffered()).use { it.readObject() as T }
+        }.onFailure {
+            Timber.tag(TAG).w(it, "Failed to read %s", name)
+        }.getOrNull()
+    }
+
+    suspend fun awaitPlaybackResumption(): MediaSession.MediaItemsWithStartPosition {
+        kotlinx.coroutines.withTimeout(10_000) {
+            queueRestoreJob?.join()
+            queueLoadJob?.join()
+        }
+        if (player.mediaItemCount == 0) {
+            throw UnsupportedOperationException("No saved playback queue")
+        }
+        return MediaSession.MediaItemsWithStartPosition(
+            List(player.mediaItemCount, player::getMediaItemAt),
+            player.currentMediaItemIndex,
+            player.currentPosition,
+        )
     }
 
     private fun createExoPlayer(): ExoPlayer {
@@ -1401,8 +1362,6 @@ class MusicService :
         queue: Queue,
         playWhenReady: Boolean = true,
     ) {
-        if (!scope.isActive) scope = CoroutineScope(Dispatchers.Main) + Job()
-
         // Safety Check : Ensuring player is initilized
         if (!playerInitialized.value) {
             Timber.tag(TAG).w("playQueue called before player initialization, queuing request")
@@ -1413,6 +1372,8 @@ class MusicService :
             return
         }
 
+        queueLoadJob?.cancel()
+        manualRetryJob?.cancel()
         currentQueue = queue
         queueTitle = null
         val persistShuffleAcrossQueues = dataStore.get(PersistentShuffleAcrossQueuesKey, false)
@@ -1427,13 +1388,14 @@ class MusicService :
             player.prepare()
             player.playWhenReady = playWhenReady
         }
-        scope.launch(SilentHandler) {
+        queueLoadJob = scope.launch(SilentHandler) {
             val initialStatus =
                 withContext(Dispatchers.IO) {
                     queue.getInitialStatus()
                         .filterExplicit(dataStore.get(HideExplicitKey, false))
                         .filterVideoSongs(dataStore.get(HideVideoSongsKey, false))
                 }
+            if (currentQueue !== queue) return@launch
             if (queue.preloadItem != null && player.playbackState == STATE_IDLE) return@launch
             if (initialStatus.title != null) {
                 queueTitle = initialStatus.title
@@ -1943,40 +1905,6 @@ class MusicService :
         }
     }
 
-    /**
-     * Acquires a high-performance Wi-Fi lock when playback starts.
-     *
-     * WIFI_MODE_FULL_HIGH_PERF tells the system to keep the Wi-Fi chip fully
-     * active with minimal latency — disabling power-saving sleep cycles.
-     * This is called every time [player.isPlaying] becomes true.
-     */
-    private fun acquireWifiLock() {
-        if (wifiLock == null) {
-            val wifiManager = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-            wifiLock = wifiManager?.createWifiLock(
-                android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF,
-                "vivi_music:wifi_lock"
-            )
-        }
-        if (wifiLock?.isHeld == false) {
-            wifiLock?.acquire()
-            Timber.tag(TAG).d("Wi-Fi lock acquired")
-        }
-    }
-
-    /**
-     * Releases the Wi-Fi lock when playback is paused, stopped, or the service is destroyed.
-     *
-     * Releasing the lock allows the device to return to normal Wi-Fi power-saving
-     * behaviour, preserving battery when music is not playing.
-     */
-    private fun releaseWifiLock() {
-        if (wifiLock?.isHeld == true) {
-            wifiLock?.release()
-            Timber.tag(TAG).d("Wi-Fi lock released")
-        }
-    }
-
     private fun openAudioEffectSession() {
         if (isAudioEffectSessionOpened) return
         isAudioEffectSessionOpened = true
@@ -2088,20 +2016,6 @@ class MusicService :
         // Eagerly push updated custom layout so notification buttons (like/repeat/shuffle)
         // reflect the new track immediately — before the 50ms debounced observer fires.
         updateNotification()
-
-        // Pre-warm album art into Coil's memory cache so the notification bitmap is
-        // ready before DefaultMediaNotificationProvider requests it, avoiding a
-        // visible artwork-loading delay in the control panel.
-        mediaItem?.mediaMetadata?.artworkUri?.let { artworkUri ->
-            val request = ImageRequest.Builder(this)
-                .data(artworkUri)
-                .allowHardware(false)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .size(256, 256)
-                .build()
-            applicationContext.imageLoader.enqueue(request)
-        }
     }
 
     /**
@@ -2223,6 +2137,10 @@ class MusicService :
             return
         }
 
+        if (playWhenReady) {
+            startService(Intent(this, MusicService::class.java))
+        }
+
         if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
             if (playWhenReady) {
                 isPausedByVolumeMute = false
@@ -2262,16 +2180,24 @@ class MusicService :
         if (events.containsAny(EVENT_TIMELINE_CHANGED, EVENT_POSITION_DISCONTINUITY)) {
             currentMediaMetadata.value = player.currentMetadata
         }
+        if (events.contains(EVENT_TIMELINE_CHANGED) && cachedPersistentQueue) {
+            scheduleQueueSave()
+        }
+        if (cachedPersistentQueue && events.containsAny(
+                Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                EVENT_POSITION_DISCONTINUITY,
+            )
+        ) {
+            savePlayerStateToDisk()
+        }
 
         // Widget and Discord RPC updates
         if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED)) {
             updateWidgetUI(player.isPlaying)
             if (player.isPlaying) {
                 startWidgetUpdates()
-                acquireWifiLock()
             } else {
                 stopWidgetUpdates()
-                releaseWifiLock()
             }
             if (!player.isPlaying && !events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                 scope.launch {
@@ -2595,19 +2521,21 @@ class MusicService :
      */
     fun retryCurrentStream() {
         val mediaId = player.currentMediaItem?.mediaId ?: return
-
-        // Stop player before touching the cache so ExoPlayer isn't mid-read
+        val mediaItemIndex = player.currentMediaItemIndex
+        manualRetryJob?.cancel()
         player.stop()
-
-        // Clear all caches synchronously on IO — must finish before prepare()
-        runBlocking(Dispatchers.IO) {
-            performAggressiveCacheClear(mediaId)
+        manualRetryJob = scope.launch {
+            withContext(Dispatchers.IO) {
+                performAggressiveCacheClear(mediaId)
+            }
+            if (player.currentMediaItem?.mediaId != mediaId ||
+                player.currentMediaItemIndex != mediaItemIndex ||
+                player.playbackState != STATE_IDLE
+            ) return@launch
+            player.seekTo(0)
+            player.prepare()
+            player.play()
         }
-
-        // Now safe to restart — ExoPlayer will fetch a fresh stream
-        player.seekTo(0)
-        player.prepare()
-        player.play()
     }
 
     /**
@@ -2876,27 +2804,7 @@ class MusicService :
                         DefaultDataSource.Factory(
                             this,
                             OkHttpDataSource.Factory(
-                                OkHttpClient
-                                    .Builder()
-                                    .dns(object : Dns {
-                                        override fun lookup(hostname: String): List<InetAddress> {
-                                            val addresses = Dns.SYSTEM.lookup(hostname)
-                                            return when (this@MusicService.ipVersion) {
-                                                IpVersion.IPV4 -> addresses.filter { it is Inet4Address }.ifEmpty { addresses }
-                                                IpVersion.IPV6 -> addresses.filter { it is Inet6Address }.ifEmpty { addresses }
-                                                IpVersion.AUTO -> addresses
-                                            }
-                                        }
-                                    })
-                                    .proxy(YouTube.proxy)
-                                    .proxyAuthenticator { _, response ->
-                                        YouTube.proxyAuth?.let { auth ->
-                                            response.request.newBuilder()
-                                                .header("Proxy-Authorization", auth)
-                                                .build()
-                                        } ?: response.request
-                                    }
-                                    .build(),
+                                playbackHttpClient,
                             ),
                         ),
                     ),
@@ -3193,7 +3101,7 @@ class MusicService :
         }
 
         if (playbackStats.totalPlayTimeMs >= historyDurationMs) {
-            CoroutineScope(Dispatchers.IO).launch {
+            scope.launch(Dispatchers.IO) {
                 val playbackUrl = playbackUrlCache[cacheKey(mediaItem.mediaId)]
                     ?: YTPlayerUtils.playerResponseForMetadata(mediaItem.mediaId, null)
                         .getOrNull()?.playbackTracking?.videostatsPlaybackUrl?.baseUrl
@@ -3221,9 +3129,13 @@ class MusicService :
         }
     }
 
-    private fun saveQueueToDisk(sync: Boolean = false) {
+    private fun saveQueueToDisk() {
         if (player.mediaItemCount == 0) {
-            Timber.tag(TAG).d("Skipping queue save - no media items")
+            persistenceWriteJob?.cancel()
+            stateWriteJob?.cancel()
+            persistenceWriteJob = applicationScope.launch(Dispatchers.IO) {
+                persistenceMutex.withLock { clearPersistedQueueFiles() }
+            }
             return
         }
 
@@ -3249,29 +3161,13 @@ class MusicService :
             null
         }
 
-        val persistPlayerState = try {
-            PersistPlayerState(
-                playWhenReady = player.playWhenReady,
-                repeatMode = player.repeatMode,
-                shuffleModeEnabled = player.shuffleModeEnabled,
-                volume = playerVolume.value,
-                currentPosition = player.currentPosition,
-                currentMediaItemIndex = player.currentMediaItemIndex,
-                playbackState = player.playbackState
-            )
-        } catch (e: Exception) {
-            null
-        }
+        val persistPlayerState = playerStateSnapshot()
 
         val writeBlock = {
             try {
                 if (persistQueue != null) {
                     runCatching {
-                        filesDir.resolve(PERSISTENT_QUEUE_FILE).outputStream().use { fos ->
-                            ObjectOutputStream(fos).use { oos ->
-                                oos.writeObject(persistQueue)
-                            }
-                        }
+                        writeObjectAtomically(filesDir.resolve(PERSISTENT_QUEUE_FILE), persistQueue)
                         Timber.tag(TAG).d("Queue saved successfully")
                     }.onFailure {
                         Timber.tag(TAG).e(it, "Failed to save queue")
@@ -3281,11 +3177,7 @@ class MusicService :
 
                 if (persistAutomix != null) {
                     runCatching {
-                        filesDir.resolve(PERSISTENT_AUTOMIX_FILE).outputStream().use { fos ->
-                            ObjectOutputStream(fos).use { oos ->
-                                oos.writeObject(persistAutomix)
-                            }
-                        }
+                        writeObjectAtomically(filesDir.resolve(PERSISTENT_AUTOMIX_FILE), persistAutomix)
                         Timber.tag(TAG).d("Automix saved successfully")
                     }.onFailure {
                         Timber.tag(TAG).e(it, "Failed to save automix")
@@ -3295,11 +3187,7 @@ class MusicService :
 
                 if (persistPlayerState != null) {
                     runCatching {
-                        filesDir.resolve(PERSISTENT_PLAYER_STATE_FILE).outputStream().use { fos ->
-                            ObjectOutputStream(fos).use { oos ->
-                                oos.writeObject(persistPlayerState)
-                            }
-                        }
+                        writeObjectAtomically(filesDir.resolve(PERSISTENT_PLAYER_STATE_FILE), persistPlayerState)
                         Timber.tag(TAG).d("Player state saved successfully")
                     }.onFailure {
                         Timber.tag(TAG).e(it, "Failed to save player state")
@@ -3312,19 +3200,67 @@ class MusicService :
             }
         }
 
-        if (sync) {
-            runBlocking(Dispatchers.IO) {
-                writeBlock()
+        persistenceWriteJob?.cancel()
+        persistenceWriteJob = applicationScope.launch(Dispatchers.IO) {
+            persistenceMutex.withLock { writeBlock() }
+        }
+    }
+
+    private fun savePlayerStateToDisk() {
+        val state = playerStateSnapshot() ?: return
+        stateWriteJob?.cancel()
+        stateWriteJob = applicationScope.launch(Dispatchers.IO) {
+            persistenceMutex.withLock {
+                runCatching {
+                    writeObjectAtomically(filesDir.resolve(PERSISTENT_PLAYER_STATE_FILE), state)
+                }.onFailure {
+                    Timber.tag(TAG).e(it, "Failed to save player state")
+                    reportException(it)
+                }
             }
-        } else {
-            scope.launch(Dispatchers.IO) {
-                writeBlock()
+        }
+    }
+
+    private fun playerStateSnapshot(): PersistPlayerState? = try {
+        PersistPlayerState(
+            playWhenReady = player.playWhenReady,
+            repeatMode = player.repeatMode,
+            shuffleModeEnabled = player.shuffleModeEnabled,
+            volume = playerVolume.value,
+            currentPosition = player.currentPosition,
+            currentMediaItemIndex = player.currentMediaItemIndex,
+            playbackState = player.playbackState,
+        )
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun writeObjectAtomically(target: File, value: Any) {
+        val temp = File.createTempFile("${target.name}.", ".tmp", target.parentFile)
+        try {
+            ObjectOutputStream(temp.outputStream().buffered()).use { it.writeObject(value) }
+            try {
+                Files.move(
+                    temp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
+        } finally {
+            temp.delete()
         }
     }
 
     override fun onDestroy() {
         isRunning = false
+        queueSaveJob?.cancel()
+        stopWidgetUpdates()
+        stateWriteJob?.cancel()
+        if (cachedPersistentQueue) saveQueueToDisk()
+        serviceJob.cancel()
 
         try {
             unregisterReceiver(screenStateReceiver)
@@ -3333,25 +3269,31 @@ class MusicService :
         }
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         castConnectionHandler?.release()
-        if (cachedPersistentQueue) {
-            saveQueueToDisk(sync = true)
-        }
         if (discordRpc?.isRpcRunning() == true) {
             discordRpc?.closeRPC()
         }
         discordRpc = null
         connectivityObserver.unregister()
-        releaseWifiLock()
         abandonAudioFocus()
         releaseLoudnessEnhancer()
         mediaSession.release()
-        player.removeListener(this)
-        player.removeListener(sleepTimer)
-        playerSilenceProcessors.remove(player)
-        playerEqProcessors.remove(player)?.let { eqProcessor ->
-            equalizerService.removeAudioProcessor(eqProcessor)
+        mediaLibrarySessionCallback.release()
+        scrobbleManager?.destroy()
+        scrobbleManager = null
+        listOfNotNull(player, secondaryPlayer, fadingPlayer).distinct().forEach { activePlayer ->
+            activePlayer.removeListener(this)
+            activePlayer.removeListener(sleepTimer)
+            activePlayer.removeListener(secondaryPlayerListener)
+            playerSilenceProcessors.remove(activePlayer)
+            playerEqProcessors.remove(activePlayer)?.let { eqProcessor ->
+                equalizerService.removeAudioProcessor(eqProcessor)
+            }
+            activePlayer.release()
         }
-        player.release()
+        secondaryPlayer = null
+        fadingPlayer = null
+        _playerFlow.value = null
+        playerInitialized.value = false
         discordUpdateJob?.cancel()
         super.onDestroy()
     }
@@ -3359,6 +3301,10 @@ class MusicService :
     override fun onBind(intent: Intent?) = super.onBind(intent) ?: binder
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (cachedStopMusicOnTaskClear) {
+            player.stop()
+            stopSelf()
+        }
         super.onTaskRemoved(rootIntent)
     }
 
@@ -3420,6 +3366,7 @@ class MusicService :
 
     private fun startWidgetUpdates() {
         widgetUpdateJob?.cancel()
+        if (!widgetManager.hasWidgets()) return
         widgetUpdateJob = scope.launch {
             while (isActive) {
                 if (player.isPlaying) {
@@ -3428,7 +3375,7 @@ class MusicService :
                         currentPosition = player.currentPosition
                     )
                 }
-                delay(1000)
+                delay(5000)
             }
         }
     }

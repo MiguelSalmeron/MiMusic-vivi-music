@@ -8,7 +8,7 @@ package com.music.vivi.utils
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -90,13 +90,13 @@ fun <T> rememberPreference(
     val coroutineScope = rememberCoroutineScope()
 
     val state =
-        remember {
+        remember(context, key, defaultValue) {
             context.dataStore.data
                 .map { it[key] ?: defaultValue }
                 .distinctUntilChanged()
-        }.collectAsState(context.dataStore[key] ?: defaultValue)
+        }.collectAsStateWithLifecycle(ViviPrefCache.get(key) ?: defaultValue)
 
-    return remember {
+    return remember(state, context, key) {
         object : MutableState<T> {
             override var value: T
                 get() = state.value
@@ -123,15 +123,15 @@ inline fun <reified T : Enum<T>> rememberEnumPreference(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    val initialValue = context.dataStore[key].toEnum(defaultValue = defaultValue)
+    val initialValue = ViviPrefCache.get(key).toEnum(defaultValue = defaultValue)
     val state =
-        remember {
+        remember(context, key, defaultValue) {
             context.dataStore.data
                 .map { it[key].toEnum(defaultValue = defaultValue) }
                 .distinctUntilChanged()
-        }.collectAsState(initialValue)
+        }.collectAsStateWithLifecycle(initialValue)
 
-    return remember {
+    return remember(state, context, key) {
         object : MutableState<T> {
             override var value: T
                 get() = state.value

@@ -21,9 +21,11 @@ import androidx.room.migration.AutoMigrationSpec
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
+import com.music.vivi.db.daos.ArtworkDao
 import com.music.vivi.db.daos.SpeedDialDao
 import com.music.vivi.db.entities.AlbumArtistMap
 import com.music.vivi.db.entities.AlbumEntity
+import com.music.vivi.db.entities.ArtworkEntity
 import com.music.vivi.db.entities.ArtistEntity
 import com.music.vivi.db.entities.Event
 import com.music.vivi.db.entities.FormatEntity
@@ -54,6 +56,9 @@ class MusicDatabase(
 ) : DatabaseDao by delegate.dao {
     val speedDialDao: SpeedDialDao
         get() = delegate.speedDialDao
+
+    val artworkDao: ArtworkDao
+        get() = delegate.artworkDao
 
     val openHelper: SupportSQLiteOpenHelper
         get() = delegate.openHelper
@@ -106,14 +111,15 @@ class MusicDatabase(
         SetVideoIdEntity::class,
         PlayCountEntity::class,
         RecognitionHistory::class,
-        SpeedDialItem::class
+        SpeedDialItem::class,
+        ArtworkEntity::class,
     ],
     views = [
         SortedSongArtistMap::class,
         SortedSongAlbumMap::class,
         PlaylistSongMapPreview::class,
     ],
-    version = 34,
+    version = 36,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 2, to = 3),
@@ -148,12 +154,15 @@ class MusicDatabase(
         AutoMigration(from = 31, to = 32),
         AutoMigration(from = 32, to = 33),
         AutoMigration(from = 33, to = 34),
+        AutoMigration(from = 34, to = 35),
+        AutoMigration(from = 35, to = 36),
     ],
 )
 @TypeConverters(Converters::class)
 abstract class InternalDatabase : RoomDatabase() {
     abstract val dao: DatabaseDao
     abstract val speedDialDao: SpeedDialDao
+    abstract val artworkDao: ArtworkDao
 
     companion object {
         const val DB_NAME = "song.db"

@@ -63,7 +63,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.material3.Text
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
@@ -204,7 +204,7 @@ fun CommunityPlaylistCard(
         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     }
 
-    val dbPlaylist by database.playlistByBrowseId(item.playlist.id).collectAsState(initial = null)
+    val dbPlaylist by database.playlistByBrowseId(item.playlist.id).collectAsStateWithLifecycle(initialValue = null)
     val isBookmarked = dbPlaylist?.playlist?.bookmarkedAt != null
 
     Card(
@@ -442,7 +442,7 @@ fun DailyDiscoverCard(
     modifier: Modifier = Modifier
 ) {
     val database = LocalDatabase.current
-    val playCount by database.getLifetimePlayCount(dailyDiscover.recommendation.id).collectAsState(initial = 0)
+    val playCount by database.getLifetimePlayCount(dailyDiscover.recommendation.id).collectAsStateWithLifecycle(initialValue = 0)
     val menuState = LocalMenuState.current
     val haptic = LocalHapticFeedback.current
 
@@ -564,42 +564,42 @@ fun HomeScreen(
     val playerConnection = LocalPlayerConnection.current ?: return
     val haptic = LocalHapticFeedback.current
 
-    val isPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
-    val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val isPlaying by playerConnection.isEffectivelyPlaying.collectAsStateWithLifecycle()
+    val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
 
-    val quickPicks by viewModel.quickPicks.collectAsState()
-    val forgottenFavorites by viewModel.forgottenFavorites.collectAsState()
-    val keepListening by viewModel.keepListening.collectAsState()
-    val similarRecommendations by viewModel.similarRecommendations.collectAsState()
-    val accountPlaylists by viewModel.accountPlaylists.collectAsState()
-    val homePage by viewModel.homePage.collectAsState()
-    val explorePage by viewModel.explorePage.collectAsState()
-    val dailyDiscover by viewModel.dailyDiscover.collectAsState()
-    val coversAndRemixes by viewModel.coversAndRemixes.collectAsState()
-    val communityPlaylists by viewModel.communityPlaylists.collectAsState()
+    val quickPicks by viewModel.quickPicks.collectAsStateWithLifecycle()
+    val forgottenFavorites by viewModel.forgottenFavorites.collectAsStateWithLifecycle()
+    val keepListening by viewModel.keepListening.collectAsStateWithLifecycle()
+    val similarRecommendations by viewModel.similarRecommendations.collectAsStateWithLifecycle()
+    val accountPlaylists by viewModel.accountPlaylists.collectAsStateWithLifecycle()
+    val homePage by viewModel.homePage.collectAsStateWithLifecycle()
+    val explorePage by viewModel.explorePage.collectAsStateWithLifecycle()
+    val dailyDiscover by viewModel.dailyDiscover.collectAsStateWithLifecycle()
+    val coversAndRemixes by viewModel.coversAndRemixes.collectAsStateWithLifecycle()
+    val communityPlaylists by viewModel.communityPlaylists.collectAsStateWithLifecycle()
 
-    val allLocalItems by viewModel.allLocalItems.collectAsState()
-    val allYtItems by viewModel.allYtItems.collectAsState()
-    val speedDialItems by viewModel.speedDialItems.collectAsState()
-    val pinnedSpeedDialItems by viewModel.pinnedSpeedDialItems.collectAsState()
-    val selectedChip by viewModel.selectedChip.collectAsState()
+    val allLocalItems by viewModel.allLocalItems.collectAsStateWithLifecycle()
+    val allYtItems by viewModel.allYtItems.collectAsStateWithLifecycle()
+    val speedDialItems by viewModel.speedDialItems.collectAsStateWithLifecycle()
+    val pinnedSpeedDialItems by viewModel.pinnedSpeedDialItems.collectAsStateWithLifecycle()
+    val selectedChip by viewModel.selectedChip.collectAsStateWithLifecycle()
 
-    val isLoading: Boolean by viewModel.isLoading.collectAsState()
+    val isLoading: Boolean by viewModel.isLoading.collectAsStateWithLifecycle()
     val isMoodAndGenresLoading = isLoading && explorePage?.moodAndGenres == null
-    val isRefreshing by viewModel.isRefreshing.collectAsState()
-    val isRandomizing by viewModel.isRandomizing.collectAsState()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val isRandomizing by viewModel.isRandomizing.collectAsStateWithLifecycle()
     val pullRefreshState = rememberPullToRefreshState()
 
     val quickPicksLazyGridState = rememberLazyGridState()
     val forgottenFavoritesLazyGridState = rememberLazyGridState()
 
-    val accountName by viewModel.accountName.collectAsState()
-    val accountImageUrl by viewModel.accountImageUrl.collectAsState()
+    val accountName by viewModel.accountName.collectAsStateWithLifecycle()
+    val accountImageUrl by viewModel.accountImageUrl.collectAsStateWithLifecycle()
     val innerTubeCookie by rememberPreference(InnerTubeCookieKey, "")
     val (randomizeHomeOrder) = rememberPreference(RandomizeHomeOrderKey, true)
 
-    val shouldShowWrappedCard by viewModel.showWrappedCard.collectAsState()
-    val wrappedState by viewModel.wrappedManager.state.collectAsState()
+    val shouldShowWrappedCard by viewModel.showWrappedCard.collectAsStateWithLifecycle()
+    val wrappedState by viewModel.wrappedManager.state.collectAsStateWithLifecycle()
     val isWrappedDataReady = wrappedState.isDataReady
 
     val isLoggedIn = remember(innerTubeCookie) {
@@ -616,10 +616,10 @@ fun HomeScreen(
     val currentGridHeight = if (gridItemSize == GridItemSize.BIG) GridThumbnailHeight else SmallGridThumbnailHeight
     val backStackEntry by navController.currentBackStackEntryAsState()
     val scrollToTop =
-        backStackEntry?.savedStateHandle?.getStateFlow("scrollToTop", false)?.collectAsState()
+        backStackEntry?.savedStateHandle?.getStateFlow("scrollToTop", false)?.collectAsStateWithLifecycle()
 
     val wrappedDismissed by backStackEntry?.savedStateHandle?.getStateFlow("wrapped_seen", false)
-        ?.collectAsState() ?: remember { mutableStateOf(false) }
+        ?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(false) }
 
     var randomSeed by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -1091,7 +1091,7 @@ fun HomeScreen(
                                 item(key = "speed_dial_title") {
                                     NavigationTitle(
                                         title = stringResource(R.string.speed_dial),
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem(placementSpec = null)
                                     )
                                 }
 
@@ -1109,7 +1109,7 @@ fun HomeScreen(
                                         modifier =
                                             Modifier
                                                 .fillMaxWidth()
-                                                .animateItem(),
+                                                .animateItem(placementSpec = null),
                                     ) {
                                         HorizontalPager(
                                             state = pagerState,
@@ -1174,7 +1174,7 @@ fun HomeScreen(
                                                                 }
                                                             } else if (itemIndex < pageItems.size) {
                                                                 val item = pageItems[itemIndex]
-                                                                val isPinned by database.speedDialDao.isPinned(item.id).collectAsState(initial = false)
+                                                                val isPinned = pinnedSpeedDialItems.any { it.id == item.id }
 
                                                                 Box(
                                                                     modifier = Modifier
@@ -1282,7 +1282,7 @@ fun HomeScreen(
                                     val quickPicksTitle = stringResource(R.string.quick_picks)
                                     NavigationTitle(
                                         title = quickPicksTitle,
-                                        modifier = Modifier.animateItem(),
+                                        modifier = Modifier.animateItem(placementSpec = null),
                                         onPlayAllClick = {
                                             playerConnection.playQueue(
                                                 ListQueue(
@@ -1304,7 +1304,7 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(ListItemHeight * 4)
-                                            .animateItem()
+                                            .animateItem(placementSpec = null)
                                     ) {
                                         itemsIndexed(
                                             items = quickPicks.distinctBy { it.id },
@@ -1312,7 +1312,7 @@ fun HomeScreen(
                                         ) { index, originalSong ->
                                             // fetch song from database to keep updated
                                             val song by database.song(originalSong.id)
-                                                .collectAsState(initial = originalSong)
+                                                .collectAsStateWithLifecycle(initialValue = originalSong)
 
                                             SongListItem(
                                                 song = song!!,
@@ -1379,7 +1379,7 @@ fun HomeScreen(
                                     val mixTitle = mixSection.title
                                     NavigationTitle(
                                         title = mixTitle,
-                                        modifier = Modifier.animateItem(),
+                                        modifier = Modifier.animateItem(placementSpec = null),
                                         onPlayAllClick = {
                                             playerConnection.playQueue(
                                                 ListQueue(
@@ -1399,7 +1399,7 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(ListItemHeight * 4)
-                                            .animateItem()
+                                            .animateItem(placementSpec = null)
                                     ) {
                                         itemsIndexed(
                                             items = mixSongs.distinctBy { it.id },
@@ -1463,7 +1463,7 @@ fun HomeScreen(
                                 item(key = "community_playlists_title") {
                                     NavigationTitle(
                                         title = stringResource(R.string.from_the_community),
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem(placementSpec = null)
                                     )
                                 }
 
@@ -1471,7 +1471,7 @@ fun HomeScreen(
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem(placementSpec = null)
                                     ) {
                                         items(playlists) { item ->
                                             CommunityPlaylistCard(
@@ -1561,7 +1561,7 @@ fun HomeScreen(
                                 item(key = "keep_listening_title") {
                                     NavigationTitle(
                                         title = stringResource(R.string.keep_listening),
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem(placementSpec = null)
                                     )
                                 }
 
@@ -1578,7 +1578,7 @@ fun HomeScreen(
                                                 MaterialTheme.typography.bodyLarge.lineHeight.toDp() * 2 +
                                                         MaterialTheme.typography.bodyMedium.lineHeight.toDp() * 2
                                             }) * rows)
-                                            .animateItem()
+                                            .animateItem(placementSpec = null)
                                     ) {
                                         items(keepListening) {
                                             localGridItem(it)
@@ -1621,7 +1621,7 @@ fun HomeScreen(
                                         onClick = {
                                             navController.navigate("account")
                                         },
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem(placementSpec = null)
                                     )
                                 }
 
@@ -1630,7 +1630,7 @@ fun HomeScreen(
                                         contentPadding = WindowInsets.systemBars
                                             .only(WindowInsetsSides.Horizontal)
                                             .asPaddingValues(),
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem(placementSpec = null)
                                     ) {
                                         items(
                                             items = accountPlaylists.distinctBy { it.id },
@@ -1648,7 +1648,7 @@ fun HomeScreen(
                                     val forgottenFavoritesTitle = stringResource(R.string.forgotten_favorites)
                                     NavigationTitle(
                                         title = forgottenFavoritesTitle,
-                                        modifier = Modifier.animateItem(),
+                                        modifier = Modifier.animateItem(placementSpec = null),
                                         onPlayAllClick = {
                                             playerConnection.playQueue(
                                                 ListQueue(
@@ -1674,14 +1674,14 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(ListItemHeight * rows)
-                                            .animateItem()
+                                            .animateItem(placementSpec = null)
                                     ) {
                                         itemsIndexed(
                                             items = forgottenFavorites.distinctBy { it.id },
                                             key = { _, it -> it.id }
                                         ) { index, originalSong ->
                                             val song by database.song(originalSong.id)
-                                                .collectAsState(initial = originalSong)
+                                                .collectAsStateWithLifecycle(initialValue = originalSong)
 
                                             SongListItem(
                                                 song = song!!,
@@ -1770,7 +1770,7 @@ fun HomeScreen(
                                                 is Playlist -> {}
                                             }
                                         },
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem(placementSpec = null)
                                     )
                                 }
 
@@ -1779,7 +1779,7 @@ fun HomeScreen(
                                         contentPadding = WindowInsets.systemBars
                                             .only(WindowInsetsSides.Horizontal)
                                             .asPaddingValues(),
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem(placementSpec = null)
                                     ) {
                                         items(recommendation.items) { item ->
                                             ytGridItem(item)
@@ -1839,7 +1839,7 @@ fun HomeScreen(
                                                 )
                                             }
                                         } else null,
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem(placementSpec = null)
                                     )
                                 }
 
@@ -1855,7 +1855,7 @@ fun HomeScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(ListItemHeight * 4)
-                                                .animateItem()
+                                                .animateItem(placementSpec = null)
                                         ) {
                                             itemsIndexed(
                                                 items = sectionSongs.distinctBy { it.id },
@@ -1919,7 +1919,7 @@ fun HomeScreen(
                                             contentPadding = WindowInsets.systemBars
                                                 .only(WindowInsetsSides.Horizontal)
                                                 .asPaddingValues(),
-                                            modifier = Modifier.animateItem()
+                                            modifier = Modifier.animateItem(placementSpec = null)
                                         ) {
                                             items(sectionData.items) { item ->
                                                 ytGridItem(item)
@@ -1937,7 +1937,7 @@ fun HomeScreen(
                                         onClick = {
                                             navController.navigate("mood_and_genres")
                                         },
-                                        modifier = Modifier.animateItem()
+                                        modifier = Modifier.animateItem(placementSpec = null)
                                     )
                                 }
                                 item(key = "mood_and_genres_list") {
@@ -1946,7 +1946,7 @@ fun HomeScreen(
                                         contentPadding = PaddingValues(6.dp),
                                         modifier = Modifier
                                             .height((MoodAndGenresButtonHeight + 12.dp) * 4 + 12.dp)
-                                            .animateItem()
+                                            .animateItem(placementSpec = null)
                                     ) {
                                         items(moodAndGenres) {
                                             MoodAndGenresButton(
@@ -1970,7 +1970,7 @@ fun HomeScreen(
                 if (isLoading || homePage?.continuation != null && homePage?.sections?.isNotEmpty() == true) {
                     item(key = "loading_shimmer") {
                         ShimmerHost(
-                            modifier = Modifier.animateItem()
+                            modifier = Modifier.animateItem(placementSpec = null)
                         ) {
                             repeat(2) {
                                 TextPlaceholder(
