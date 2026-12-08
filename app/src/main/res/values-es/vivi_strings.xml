@@ -794,4 +794,12 @@
     <string name="stats_retry">Reintentar</string>
     <string name="recap_regenerate_cover">Regenerar portada</string>
     <string name="stats_continue_content">Continuar carga</string>
+    <string name="stats_share_hours">horas</string>
+    <string name="stats_share_minutes">minutos</string>
+    <string name="stats_share_and_minutes">y %1$d minutos</string>
+    <string name="stats_share_empty">Todavía no hay escucha en este período</string>
+    <string name="stats_share_failed">No se pudo crear la imagen</string>
+    <string name="stats_show_more">Ver más</string>
+    <string name="stats_show_less">Ver menos</string>
+    <string name="stats_empty_period">Nada reproducido en este período</string>
 </resources>

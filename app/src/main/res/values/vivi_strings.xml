@@ -1233,4 +1233,12 @@
     <string name="stats_retry">Retry</string>
     <string name="recap_regenerate_cover">Regenerate cover</string>
     <string name="stats_continue_content">Continue loading</string>
+    <string name="stats_share_hours">hours</string>
+    <string name="stats_share_minutes">minutes</string>
+    <string name="stats_share_and_minutes">and %1$d minutes</string>
+    <string name="stats_share_empty">Nothing listened to in this period yet</string>
+    <string name="stats_share_failed">The image could not be created</string>
+    <string name="stats_show_more">Show more</string>
+    <string name="stats_show_less">Show less</string>
+    <string name="stats_empty_period">Nothing played in this period</string>
 </resources>
