@@ -330,6 +330,19 @@
     <string name="pause_music_when_media_is_muted">Pause music when media is muted</string>
     <string name="resume_on_bluetooth_connect">Resume on Bluetooth connect</string>
     <string name="keep_screen_on_when_player_is_expanded">Keep screen on when player is expanded</string>
+    <string name="lock_screen_artwork">iOS lock screen player</string>
+    <string name="lock_screen_artwork_desc">Show the iOS-style album artwork and controls on your lock screen while music is active.</string>
+    <string name="lock_screen_overlay_permission">Display over other apps</string>
+    <string name="lock_screen_overlay_permission_desc">Required on Android 13 so the lock screen opens reliably when locking from any app.</string>
+    <string name="lock_screen_miui_permission">Allow Xiaomi lock screen permissions</string>
+    <string name="lock_screen_miui_permission_desc">Required on MIUI: enable “Show on lock screen” and “Open new windows while running in the background”.</string>
+    <string name="lock_screen_battery_permission">Unrestricted battery usage</string>
+    <string name="lock_screen_battery_permission_desc">Prevents MIUI from closing the music service when the screen is off.</string>
+    <string name="lock_screen_notif_indicator">Discrete notification badge</string>
+    <string name="lock_screen_notif_indicator_on">Active · Shows pending count below the player without interrupting music.</string>
+    <string name="lock_screen_notif_indicator_off">Optional · Enable Notification access to show pending notification count.</string>
+    <string name="lock_screen_notif_single">1 notification</string>
+    <string name="lock_screen_notif_plural">%d notifications</string>
 
     <string name="crossfade">Crossfade</string>
     <string name="crossfade_desc">Crossfade between songs</string>

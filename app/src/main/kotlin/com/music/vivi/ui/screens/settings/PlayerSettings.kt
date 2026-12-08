@@ -25,11 +25,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -55,6 +60,14 @@ import com.music.vivi.constants.DisableLoadMoreWhenRepeatAllKey
 import com.music.vivi.constants.EnableGoogleCastKey
 import com.music.vivi.constants.HistoryDuration
 import com.music.vivi.constants.KeepScreenOn
+import com.music.vivi.constants.LockScreenArtworkKey
+import com.music.vivi.playback.LockScreenNotificationService
+import com.music.vivi.playback.batteryOptimizationIgnored
+import com.music.vivi.playback.miuiLockPermissionsGranted
+import com.music.vivi.playback.openBatteryOptimizationSettings
+import com.music.vivi.playback.openMiuiLockPermissionSettings
+import com.music.vivi.playback.openOverlayPermissionSettings
+import com.music.vivi.playback.overlayPermissionGranted
 import com.music.vivi.constants.PauseOnMute
 import com.music.vivi.constants.PersistentQueueKey
 import com.music.vivi.constants.PersistentShuffleAcrossQueuesKey
@@ -183,6 +196,40 @@ fun PlayerSettings(
         KeepScreenOn,
         defaultValue = false
     )
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val (lockScreenArtwork, onLockScreenArtworkChange) = rememberPreference(
+        LockScreenArtworkKey,
+        defaultValue = true
+    )
+    var hasOverlayPermission by remember { mutableStateOf(overlayPermissionGranted(context)) }
+    var hasMiuiLockPermissions by remember { mutableStateOf(miuiLockPermissionsGranted(context)) }
+    var hasBatteryUnrestricted by remember { mutableStateOf(batteryOptimizationIgnored(context)) }
+    var hasNotifListener by remember { mutableStateOf(LockScreenNotificationService.isEnabled(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasOverlayPermission = overlayPermissionGranted(context)
+                hasMiuiLockPermissions = miuiLockPermissionsGranted(context)
+                hasBatteryUnrestricted = batteryOptimizationIgnored(context)
+                hasNotifListener = LockScreenNotificationService.isEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val updateLockScreenArtwork: (Boolean) -> Unit = { enabled ->
+        onLockScreenArtworkChange(enabled)
+        if (enabled) {
+            if (!overlayPermissionGranted(context)) {
+                openOverlayPermissionSettings(context)
+            } else if (!miuiLockPermissionsGranted(context)) {
+                openMiuiLockPermissionSettings(context)
+            }
+        }
+    }
     val (historyDuration, onHistoryDurationChange) = rememberPreference(
         HistoryDuration,
         defaultValue = 30f
@@ -873,8 +920,85 @@ fun PlayerSettings(
                     },
                     onClick = { onKeepScreenOnChange(!keepScreenOn) },
                     isExpressive = true
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.ic_lock_screen),
+                    title = { Text(stringResource(R.string.lock_screen_artwork)) },
+                    description = { Text(stringResource(R.string.lock_screen_artwork_desc)) },
+                    trailingContent = {
+                        Switch(
+                            checked = lockScreenArtwork,
+                            onCheckedChange = updateLockScreenArtwork,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (lockScreenArtwork) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { updateLockScreenArtwork(!lockScreenArtwork) },
+                    isExpressive = true
                 )
-            )
+            ) + buildList {
+                if (lockScreenArtwork) {
+                    if (!hasOverlayPermission) {
+                        add(
+                            Material3SettingsItem(
+                                icon = painterResource(R.drawable.lock_open),
+                                title = { Text(stringResource(R.string.lock_screen_overlay_permission)) },
+                                description = { Text(stringResource(R.string.lock_screen_overlay_permission_desc)) },
+                                onClick = { openOverlayPermissionSettings(context) },
+                                isExpressive = true
+                            )
+                        )
+                    }
+                    if (!hasMiuiLockPermissions) {
+                        add(
+                            Material3SettingsItem(
+                                icon = painterResource(R.drawable.lock_open),
+                                title = { Text(stringResource(R.string.lock_screen_miui_permission)) },
+                                description = { Text(stringResource(R.string.lock_screen_miui_permission_desc)) },
+                                onClick = { openMiuiLockPermissionSettings(context) },
+                                isExpressive = true
+                            )
+                        )
+                    }
+                    if (!hasBatteryUnrestricted) {
+                        add(
+                            Material3SettingsItem(
+                                icon = painterResource(R.drawable.ic_lock_screen),
+                                title = { Text(stringResource(R.string.lock_screen_battery_permission)) },
+                                description = { Text(stringResource(R.string.lock_screen_battery_permission_desc)) },
+                                onClick = { openBatteryOptimizationSettings(context) },
+                                isExpressive = true
+                            )
+                        )
+                    }
+                    add(
+                        Material3SettingsItem(
+                            icon = painterResource(R.drawable.notification),
+                            title = { Text(stringResource(R.string.lock_screen_notif_indicator)) },
+                            description = {
+                                Text(
+                                    stringResource(
+                                        if (hasNotifListener) {
+                                            R.string.lock_screen_notif_indicator_on
+                                        } else {
+                                            R.string.lock_screen_notif_indicator_off
+                                        }
+                                    )
+                                )
+                            },
+                            onClick = { LockScreenNotificationService.openSettings(context) },
+                            isExpressive = true
+                        )
+                    )
+                }
+            }
         )
         Spacer(modifier = Modifier.height(16.dp))
     }
