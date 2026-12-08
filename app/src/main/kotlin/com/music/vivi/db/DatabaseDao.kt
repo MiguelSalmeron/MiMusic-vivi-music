@@ -32,6 +32,7 @@ import com.music.vivi.db.entities.AlbumEntity
 import com.music.vivi.db.entities.AlbumWithSongs
 import com.music.vivi.db.entities.Artist
 import com.music.vivi.db.entities.ArtistEntity
+import com.music.vivi.db.entities.DownloadHealthEntity
 import com.music.vivi.db.entities.Event
 import com.music.vivi.db.entities.EventWithSong
 import com.music.vivi.db.entities.FormatEntity
@@ -39,8 +40,13 @@ import com.music.vivi.db.entities.LyricsEntity
 import com.music.vivi.db.entities.PlayCountEntity
 import com.music.vivi.db.entities.Playlist
 import com.music.vivi.db.entities.PlaylistEntity
+import com.music.vivi.db.entities.PlaylistOriginEntity
+import com.music.vivi.db.entities.PlaylistPlayStat
 import com.music.vivi.db.entities.PlaylistSong
 import com.music.vivi.db.entities.PlaylistSongMap
+import com.music.vivi.db.entities.PlayTimeByDay
+import com.music.vivi.db.entities.PlayTimeByHour
+import com.music.vivi.db.entities.RecapRecordEntity
 import com.music.vivi.db.entities.RecognitionHistory
 import com.music.vivi.db.entities.RelatedSongMap
 import com.music.vivi.db.entities.SearchHistory
@@ -1077,6 +1083,21 @@ interface DatabaseDao {
     @Query("UPDATE song SET isDownloaded = :downloaded, dateDownload = :date WHERE id = :songId")
     fun updateDownloadedInfo(songId: String, downloaded: Boolean, date: LocalDateTime?)
 
+    @Query("SELECT * FROM download_health WHERE songId = :songId")
+    fun getDownloadHealth(songId: String): Flow<DownloadHealthEntity?>
+
+    @Query("SELECT * FROM download_health WHERE songId = :songId")
+    fun getDownloadHealthSync(songId: String): DownloadHealthEntity?
+
+    @Query("SELECT * FROM download_health")
+    fun getAllDownloadHealth(): Flow<List<DownloadHealthEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun insertDownloadHealth(entity: DownloadHealthEntity)
+
+    @Query("DELETE FROM download_health WHERE songId = :songId")
+    fun deleteDownloadHealth(songId: String)
+
     @Transaction
     @Query("SELECT * FROM song WHERE isUploaded = 1 ORDER BY dateDownload")
     fun uploadedSongsByCreateDateAsc(): Flow<List<Song>>
@@ -1177,6 +1198,167 @@ interface DatabaseDao {
     @Transaction
     @Query("DELETE FROM event")
     fun clearListenHistory()
+
+    // ===== Recap =====
+
+    @Transaction
+    @Query("SELECT * FROM recap_record WHERE periodKey = :periodKey")
+    fun recapRecord(periodKey: String): Flow<RecapRecordEntity?>
+
+    @Transaction
+    @Query("SELECT * FROM recap_record")
+    fun recapRecords(): Flow<List<RecapRecordEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun insert(recapRecord: RecapRecordEntity)
+
+    @Update
+    fun update(recapRecord: RecapRecordEntity)
+
+    @Query("DELETE FROM playlist_song_map WHERE playlistId = :playlistId")
+    fun deletePlaylistSongs(playlistId: String)
+
+    @Query("UPDATE playlist SET lastUpdateTime = :lastUpdateTime WHERE id = :playlistId")
+    fun updatePlaylistTimestamp(playlistId: String, lastUpdateTime: LocalDateTime)
+
+    /**
+     * Replaces the songs of an existing playlist without touching its name or cover.
+     */
+    @Transaction
+    suspend fun replacePlaylistSongs(playlistId: String, songIds: List<String>) {
+        deletePlaylistSongs(playlistId)
+        songIds.forEachIndexed { index, songId ->
+            insert(
+                PlaylistSongMap(
+                    songId = songId,
+                    playlistId = playlistId,
+                    position = index,
+                ),
+            )
+        }
+        updatePlaylistTimestamp(playlistId, LocalDateTime.now())
+    }
+
+    @Query(
+        """
+        SELECT strftime('%Y-%m-%d', timestamp / 1000, 'unixepoch') AS day,
+               SUM(playTime) AS playTime
+        FROM event
+        WHERE timestamp >= :fromTimeStamp AND timestamp < :toTimeStamp
+        GROUP BY day
+        ORDER BY playTime DESC
+        """,
+    )
+    fun dailyPlayTime(fromTimeStamp: Long, toTimeStamp: Long): Flow<List<PlayTimeByDay>>
+
+    @Query(
+        """
+        SELECT CAST(strftime('%H', timestamp / 1000, 'unixepoch') AS INTEGER) AS hour,
+               SUM(playTime) AS playTime
+        FROM event
+        WHERE timestamp >= :fromTimeStamp AND timestamp < :toTimeStamp
+        GROUP BY hour
+        """,
+    )
+    fun hourlyPlayTime(fromTimeStamp: Long, toTimeStamp: Long): Flow<List<PlayTimeByHour>>
+
+    @Query(
+        """
+        SELECT SUM(event.playTime)
+        FROM event
+        JOIN song ON event.songId = song.id
+        WHERE event.timestamp >= :fromTimeStamp AND event.timestamp < :toTimeStamp
+          AND (:excludeVideos = 0 OR song.isVideo = 0)
+        """,
+    )
+    fun getTotalPlayTimeInRangeFiltered(
+        fromTimeStamp: Long,
+        toTimeStamp: Long,
+        excludeVideos: Boolean,
+    ): Flow<Long?>
+
+    @Query(
+        """
+        SELECT COUNT(DISTINCT event.songId)
+        FROM event
+        JOIN song ON event.songId = song.id
+        WHERE event.timestamp >= :fromTimeStamp AND event.timestamp < :toTimeStamp
+          AND (:excludeVideos = 0 OR song.isVideo = 0)
+        """,
+    )
+    fun getUniqueSongCountInRangeFiltered(
+        fromTimeStamp: Long,
+        toTimeStamp: Long,
+        excludeVideos: Boolean,
+    ): Flow<Int>
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(event.playTime), 0) AS totalPlayTime,
+               COUNT(DISTINCT event.songId) AS uniqueSongs
+        FROM event
+        JOIN song ON event.songId = song.id
+        WHERE event.timestamp >= :fromTimeStamp AND event.timestamp < :toTimeStamp
+          AND (:excludeVideos = 0 OR song.isVideo = 0)
+        """,
+    )
+    fun periodStats(
+        fromTimeStamp: Long,
+        toTimeStamp: Long,
+        excludeVideos: Boolean,
+    ): Flow<PeriodStats>
+
+    @Upsert
+    fun insertOrUpdatePlaylistOrigin(origin: PlaylistOriginEntity)
+
+    @Query("SELECT * FROM playlist_origin WHERE `key` = :key")
+    fun playlistOrigin(key: String): Flow<PlaylistOriginEntity?>
+
+    @Query("SELECT * FROM playlist_origin")
+    fun allPlaylistOrigins(): Flow<List<PlaylistOriginEntity>>
+
+    @Query(
+        """
+        SELECT 
+            event.playlistKey AS playlistKey,
+            SUM(event.playTime) AS playTimeMs,
+            COUNT(event.id) AS playCount
+        FROM event
+        JOIN song ON event.songId = song.id
+        WHERE event.playlistKey IS NOT NULL
+          AND event.timestamp >= :fromTimeStamp AND event.timestamp < :toTimeStamp
+          AND (:excludeVideos = 0 OR song.isVideo = 0)
+        GROUP BY event.playlistKey
+        ORDER BY playTimeMs DESC, playCount DESC, event.playlistKey ASC
+        LIMIT :limit
+        """,
+    )
+    fun mostPlayedPlaylists(
+        fromTimeStamp: Long,
+        toTimeStamp: Long,
+        excludeVideos: Boolean,
+        limit: Int = 5,
+    ): Flow<List<PlaylistPlayStat>>
+
+    @Query("SELECT * FROM playlist_song_map")
+    fun allPlaylistSongMaps(): Flow<List<PlaylistSongMap>>
+
+    @Query(
+        """
+        SELECT event.songId AS songId,
+               SUM(event.playTime) AS totalPlayTime
+        FROM event
+        JOIN song ON event.songId = song.id
+        WHERE event.timestamp >= :fromTimeStamp AND event.timestamp < :toTimeStamp
+          AND (:excludeVideos = 0 OR song.isVideo = 0)
+        GROUP BY event.songId
+        """,
+    )
+    fun songPlayTimesInRange(
+        fromTimeStamp: Long,
+        toTimeStamp: Long,
+        excludeVideos: Boolean,
+    ): Flow<List<SongPlayTime>>
 
     @Transaction
     @Query("SELECT * FROM search_history WHERE `query` LIKE :query || '%' ORDER BY id DESC")

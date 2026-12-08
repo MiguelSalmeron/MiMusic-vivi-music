@@ -305,14 +305,14 @@
     <string name="wrapped_total_artists_subtitle">různých umělců</string>
     <string name="wrapped_total_songs_title">Poslouchali jste</string>
     <string name="wrapped_total_songs_subtitle">různých skladeb</string>
-    <string name="wrapped_intro_title">vivimusic</string>
+    <string name="wrapped_intro_title">MIMUSIC</string>
     <string name="wrapped_intro_subtitle">je čas podívat se, co jste poslouchali</string>
     <string name="wrapped_intro_button">jdeme na to!</string>
-    <string name="wrapped_end_thanks">Děkujeme, že posloucháte s aplikací vivimusic!</string>
+    <string name="wrapped_end_thanks">Děkujeme, že posloucháte s aplikací MIMUSIC!</string>
     <string name="wrapped_end_create_playlist">Vytvořit váš playlist Wrapped</string>
     <string name="wrapped_end_creating_playlist">Vytváření…</string>
     <string name="wrapped_end_playlist_saved">Playlist uložen</string>
-    <string name="wrapped_logo_content_description">Logo vivimusic</string>
+    <string name="wrapped_logo_content_description">Logo MIMUSIC</string>
     <string name="wrapped_year">2025</string>
     <string name="wrapped_ready_title">TVŮJ WRAPPED JE READY!</string>
     <string name="wrapped_ready_subtitle">Je čas podívat se, co se ti tento rok líbilo.</string>

@@ -26,6 +26,27 @@ fun WrappedBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit = {}
 ) {
+    val isStatic = LocalReduceMotion.current || LocalStaticBackground.current
+
+    if (isStatic) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF0F0620),
+                            Color(0xFF1D0A35),
+                            Color(0xFF0A0F26),
+                        )
+                    )
+                ),
+        ) {
+            content()
+        }
+        return
+    }
+
     val infiniteTransition = rememberInfiniteTransition(label = "WrappedBackground")
 
     // Animations for the glow blobs

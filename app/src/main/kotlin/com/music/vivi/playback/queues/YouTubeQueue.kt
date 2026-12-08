@@ -9,6 +9,7 @@ import androidx.media3.common.MediaItem
 import com.music.innertube.YouTube
 import com.music.innertube.models.WatchEndpoint
 import com.music.vivi.extensions.toMediaItem
+import com.music.vivi.extensions.withPlaylistOrigin
 import com.music.vivi.models.MediaMetadata
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.withContext
@@ -28,13 +29,20 @@ class YouTubeQueue(
             // Try with original endpoint first (allows YouTube to personalize recommendations)
             for (attempt in 0..maxRetries) {
                 try {
+                    val pId = endpoint.playlistId?.takeIf { !it.startsWith("RD") }
+                    val canonicalKey = pId?.let { "remote:$it" }
                     val nextResult = YouTube.next(endpoint, continuation).getOrThrow()
                     endpoint = nextResult.endpoint
                     continuation = nextResult.continuation
                     retryCount = 0
                     return@withContext Queue.Status(
                         title = nextResult.title,
-                        items = nextResult.items.map { it.toMediaItem() },
+                        items = nextResult.items.map {
+                            it.toMediaItem().withPlaylistOrigin(
+                                playlistKey = canonicalKey,
+                                playlistName = nextResult.title,
+                            )
+                        },
                         mediaItemIndex = nextResult.currentIndex ?: 0,
                     )
                 } catch (e: Exception) {
@@ -60,11 +68,18 @@ class YouTubeQueue(
             
             for (attempt in 0..maxRetries) {
                 try {
+                    val pId = endpoint.playlistId?.takeIf { !it.startsWith("RD") }
+                    val canonicalKey = pId?.let { "remote:$it" }
                     val nextResult = YouTube.next(endpoint, continuation).getOrThrow()
                     endpoint = nextResult.endpoint
                     continuation = nextResult.continuation
                     retryCount = 0
-                    return@withContext nextResult.items.map { it.toMediaItem() }
+                    return@withContext nextResult.items.map {
+                        it.toMediaItem().withPlaylistOrigin(
+                            playlistKey = canonicalKey,
+                            playlistName = nextResult.title,
+                        )
+                    }
                 } catch (e: Exception) {
                     lastException = e
                     retryCount++

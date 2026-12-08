@@ -78,8 +78,12 @@ import com.music.vivi.constants.ShowPlayerThumbnailShadowKey
 import com.music.vivi.constants.PlayerThumbnailShadowElevationKey
 import com.music.vivi.constants.LibraryFilter
 import com.music.vivi.constants.ListenTogetherInTopBarKey
+import com.music.vivi.constants.AutoOpenTvKaraokeKey
+import com.music.vivi.constants.AutoTranslateLyricsKey
 import com.music.vivi.constants.LyricsAnimationStyle
 import com.music.vivi.constants.LyricsAnimationStyleKey
+import com.music.vivi.constants.TvKaraokeMode
+import com.music.vivi.constants.TvKaraokeModeKey
 import com.music.vivi.constants.LyricsStandardBlurKey
 import com.music.vivi.constants.LyricsTextPositionKey
 import com.music.vivi.constants.LyricsTextSizeKey
@@ -296,6 +300,10 @@ fun AppearanceSettings(
     val (lyricsStandardBlur, onLyricsStandardBlurChange) = rememberPreference(LyricsStandardBlurKey, defaultValue = false)
     val (swipeLyrics, onSwipeLyricsChange) = rememberPreference(SwipeLyricsKey, defaultValue = false)
     val (enableLyricsThumbnailPlayPause, onEnableLyricsThumbnailPlayPauseChange) = rememberPreference(EnableLyricsThumbnailPlayPauseKey, defaultValue = false)
+    val (tvKaraokeMode, onTvKaraokeModeChange) = rememberEnumPreference(TvKaraokeModeKey, defaultValue = TvKaraokeMode.AUTO)
+    val (autoOpenTvKaraoke, onAutoOpenTvKaraokeChange) = rememberPreference(AutoOpenTvKaraokeKey, defaultValue = true)
+    val (autoTranslateLyrics, onAutoTranslateLyricsChange) = rememberPreference(AutoTranslateLyricsKey, defaultValue = true)
+    var showTvKaraokeModeDialog by rememberSaveable { mutableStateOf(false) }
 
     val (sliderStyle, onSliderStyleChange) = rememberEnumPreference(
         SliderStyleKey,
@@ -1961,9 +1969,91 @@ fun AppearanceSettings(
                     onClick = { onEnableLyricsThumbnailPlayPauseChange(!enableLyricsThumbnailPlayPause) },
                     isExpressive = true,
                     descriptionBelow = true
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text("Modo Karaoke TV / PC") },
+                    description = {
+                        Text(
+                            when (tvKaraokeMode) {
+                                TvKaraokeMode.AUTO -> "Automático en TV"
+                                TvKaraokeMode.ENABLED -> "Siempre activado"
+                                TvKaraokeMode.DISABLED -> "Desactivado"
+                            }
+                        )
+                    },
+                    onClick = { showTvKaraokeModeDialog = true },
+                    isExpressive = true,
+                    descriptionBelow = true
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.play),
+                    title = { Text("Abrir Karaoke al reproducir en TV") },
+                    description = { Text("Entra directo a la vista dividida de Karaoke al iniciar una canción") },
+                    trailingContent = {
+                        Switch(
+                            checked = autoOpenTvKaraoke,
+                            onCheckedChange = onAutoOpenTvKaraokeChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (autoOpenTvKaraoke) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onAutoOpenTvKaraokeChange(!autoOpenTvKaraoke) },
+                    isExpressive = true,
+                    descriptionBelow = true
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.translate),
+                    title = { Text("Traducción automática de letras (Karaoke)") },
+                    description = { Text("Traduce subtítulos al español sin necesidad de API key") },
+                    trailingContent = {
+                        Switch(
+                            checked = autoTranslateLyrics,
+                            onCheckedChange = onAutoTranslateLyricsChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (autoTranslateLyrics) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onAutoTranslateLyricsChange(!autoTranslateLyrics) },
+                    isExpressive = true,
+                    descriptionBelow = true
                 )
             )
         )
+
+        if (showTvKaraokeModeDialog) {
+            EnumDialog(
+                onDismiss = { showTvKaraokeModeDialog = false },
+                onSelect = {
+                    onTvKaraokeModeChange(it)
+                    showTvKaraokeModeDialog = false
+                },
+                title = "Modo Karaoke TV / PC",
+                current = tvKaraokeMode,
+                values = TvKaraokeMode.entries,
+                valueText = {
+                    when (it) {
+                        TvKaraokeMode.AUTO -> "Automático en TV"
+                        TvKaraokeMode.ENABLED -> "Siempre activado"
+                        TvKaraokeMode.DISABLED -> "Desactivado"
+                    }
+                }
+            )
+        }
 
         Spacer(modifier = Modifier.height(27.dp))
 

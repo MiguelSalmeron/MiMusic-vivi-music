@@ -18,6 +18,22 @@ import com.music.vivi.ui.utils.resize
 val MediaItem.metadata: MediaMetadata?
     get() = localConfiguration?.tag as? MediaMetadata
 
+fun MediaItem.withPlaylistOrigin(
+    playlistKey: String?,
+    playlistName: String?,
+    playlistThumbnailUrl: String? = null,
+): MediaItem {
+    val meta = metadata ?: return this
+    val updated = meta.copy(
+        playlistKey = playlistKey,
+        playlistName = playlistName,
+        playlistThumbnailUrl = playlistThumbnailUrl ?: meta.playlistThumbnailUrl,
+    )
+    return buildUpon()
+        .setTag(updated)
+        .build()
+}
+
 private fun String?.artworkUri() = this?.toUri()
 
 fun Song.toMediaItem() = MediaItem.Builder()

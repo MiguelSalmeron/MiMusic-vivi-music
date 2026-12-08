@@ -68,6 +68,7 @@ import com.music.vivi.ui.screens.recognition.RecognitionScreen
 import com.music.vivi.ui.screens.recognition.RecognitionHistoryScreen
 import com.music.vivi.ui.screens.settings.UpdateSettings
 import com.music.vivi.ui.screens.settings.NotificationPermission
+import com.music.vivi.ui.screens.wrapped.RecapHubScreen
 import com.music.vivi.ui.screens.wrapped.WrappedScreen
 import com.music.vivi.vivimusic.updater.UpdateScreen
 import com.music.vivi.utils.rememberEnumPreference
@@ -440,7 +441,17 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable("wrapped") {
-        WrappedScreen(navController)
+        RecapHubScreen(navController)
+    }
+
+    composable(
+        route = "wrapped/{periodKey}",
+        arguments = listOf(navArgument("periodKey") { type = NavType.StringType }),
+    ) { backStackEntry ->
+        WrappedScreen(
+            periodKey = backStackEntry.arguments?.getString("periodKey").orEmpty(),
+            navController = navController,
+        )
     }
 
     dialog("equalizer") {

@@ -60,6 +60,7 @@ import com.music.vivi.artwork.ArtworkRepositories
 import com.music.vivi.artwork.ArtworkWorkScheduler
 import com.music.vivi.db.daos.ArtworkStorageStats
 import com.music.vivi.extensions.tryOrNull
+import com.music.vivi.playback.SongRepairScheduler
 import com.music.vivi.ui.component.ActionPromptDialog
 import com.music.vivi.ui.component.IconButton
 import com.music.vivi.ui.component.Material3SettingsGroup
@@ -198,6 +199,7 @@ fun StorageSettings(
                     downloadCache?.keys?.forEach { key ->
                         downloadCache.removeResource(key)
                     }
+                    SongRepairScheduler.cancelAllRepairs(context)
                     withContext(Dispatchers.Main) { refreshSizes() }
                 }
                 clearDownloads = false

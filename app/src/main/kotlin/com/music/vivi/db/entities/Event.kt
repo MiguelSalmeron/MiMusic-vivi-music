@@ -27,6 +27,7 @@ import java.time.LocalDateTime
         Index(value = ["songId"]),
         Index(value = ["timestamp"]),
         Index(value = ["songId", "timestamp"]),
+        Index(value = ["playlistKey", "timestamp"]),
     ],
 )
 data class Event(
@@ -34,4 +35,5 @@ data class Event(
     val songId: String,
     val timestamp: LocalDateTime,
     val playTime: Long,
+    val playlistKey: String? = null,
 )

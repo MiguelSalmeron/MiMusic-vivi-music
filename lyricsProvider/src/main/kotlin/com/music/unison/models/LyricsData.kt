@@ -4,6 +4,14 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class UnisonSubmitter(
+    @SerialName("displayName")
+    val displayName: String? = null,
+    @SerialName("keyId")
+    val keyId: String? = null,
+)
+
+@Serializable
 data class LyricsData(
     val id: Long,
     @SerialName("videoId")
@@ -23,4 +31,5 @@ data class LyricsData(
     val voteCount: Int? = null,
     val confidence: String? = null,
     val duration: Double? = null,
+    val submitter: UnisonSubmitter? = null,
 )

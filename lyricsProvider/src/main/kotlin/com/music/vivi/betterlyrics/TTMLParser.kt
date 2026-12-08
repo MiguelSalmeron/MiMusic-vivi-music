@@ -12,7 +12,10 @@ object TTMLParser {
         val words: List<ParsedWord>,
         val agent: String? = null,
         val isBackground: Boolean = false,
-        val backgroundLines: List<ParsedLine> = emptyList()
+        val backgroundLines: List<ParsedLine> = emptyList(),
+        val endTime: Double? = null,
+        val translation: String? = null,
+        val romanization: String? = null,
     )
     
     data class ParsedWord(
@@ -57,7 +60,38 @@ object TTMLParser {
             val factory = DocumentBuilderFactory.newInstance()
             factory.isNamespaceAware = true
             val builder = factory.newDocumentBuilder()
-            val doc = builder.parse(ttml.byteInputStream())
+            val normalizedXml = bindMissingPrefixes(ttml)
+            val doc = builder.parse(normalizedXml.byteInputStream())
+
+            val headTranslations = mutableMapOf<String, String>()
+            val headTransliterations = mutableMapOf<String, String>()
+            val translationTags = doc.getElementsByTagNameNS("*", "translation")
+            for (i in 0 until translationTags.length) {
+                val transEl = translationTags.item(i) as? Element ?: continue
+                val parentFor = transEl.getAttribute("for")
+                val childNodes = transEl.childNodes
+                for (j in 0 until childNodes.length) {
+                    val item = childNodes.item(j) as? Element ?: continue
+                    val key = item.getAttribute("for").ifEmpty { parentFor }
+                    val txt = item.textContent?.trim() ?: ""
+                    if (key.isNotEmpty() && txt.isNotEmpty() && key !in headTranslations) {
+                        headTranslations[key] = txt
+                    }
+                }
+            }
+            val transliterationTags = doc.getElementsByTagNameNS("*", "transliteration")
+            for (i in 0 until transliterationTags.length) {
+                val romanEl = transliterationTags.item(i) as? Element ?: continue
+                val childNodes = romanEl.childNodes
+                for (j in 0 until childNodes.length) {
+                    val item = childNodes.item(j) as? Element ?: continue
+                    val key = item.getAttribute("for")
+                    val txt = item.textContent?.trim() ?: ""
+                    if (key.isNotEmpty() && txt.isNotEmpty() && key !in headTransliterations) {
+                        headTransliterations[key] = txt
+                    }
+                }
+            }
             
             val pElements = doc.getElementsByTagNameNS("*", "p")
             
@@ -68,11 +102,16 @@ object TTMLParser {
                 if (begin.isNullOrEmpty()) continue
                 
                 val startTime = parseTime(begin)
+                val endAttr = pElement.getAttribute("end")
+                val endTime = if (endAttr.isNotEmpty()) parseTime(endAttr).takeIf { it > startTime } else null
                 val spanInfos = mutableListOf<SpanInfo>()
                 val backgroundLines = mutableListOf<ParsedLine>()
+                val inlineTranslations = mutableListOf<String>()
+                val inlineRomanizations = mutableListOf<String>()
                 
                 // Get agent/vocalist info (ttm:agent attribute)
                 val agent = pElement.getAttributeByLocalName("agent").ifEmpty { null }
+                val itunesKey = pElement.getAttributeByLocalName("key").ifEmpty { null }
                 
                 // Parse child nodes to preserve whitespace between spans
                 val childNodes = pElement.childNodes
@@ -94,8 +133,13 @@ object TTMLParser {
                                             backgroundLines.add(bgLine)
                                         }
                                     }
-                                    "x-translation", "x-roman" -> {
-                                        // Skip translation and romanization spans
+                                    "x-translation" -> {
+                                        val t = span.textContent?.trim()
+                                        if (!t.isNullOrEmpty()) inlineTranslations.add(t)
+                                    }
+                                    "x-roman" -> {
+                                        val r = span.textContent?.trim()
+                                        if (!r.isNullOrEmpty()) inlineRomanizations.add(r)
                                     }
                                     else -> {
                                         // Regular word span
@@ -136,6 +180,12 @@ object TTMLParser {
                 }
                 
                 if (finalText.isNotEmpty()) {
+                    val translation = inlineTranslations.joinToString(" ").ifEmpty {
+                        itunesKey?.let { headTranslations[it] }
+                    }?.takeIf { it.isNotBlank() }
+                    val romanization = inlineRomanizations.joinToString(" ").ifEmpty {
+                        itunesKey?.let { headTransliterations[it] }
+                    }?.takeIf { it.isNotBlank() }
                     lines.add(
                         ParsedLine(
                             text = finalText,
@@ -143,7 +193,10 @@ object TTMLParser {
                             words = words,
                             agent = agent,
                             isBackground = false,
-                            backgroundLines = backgroundLines
+                            backgroundLines = backgroundLines,
+                            endTime = endTime,
+                            translation = translation,
+                            romanization = romanization,
                         )
                     )
                 }
@@ -154,13 +207,38 @@ object TTMLParser {
         
         return lines
     }
+
+    private fun bindMissingPrefixes(raw: String): String {
+        val cleaned = raw.replace("\\\"", "\"")
+        val ttStart = cleaned.indexOf("<tt")
+        if (ttStart < 0) return cleaned
+        val ttEnd = cleaned.indexOf('>', ttStart)
+        if (ttEnd < 0) return cleaned
+        val openTag = cleaned.substring(ttStart, ttEnd + 1)
+        val declared = mutableSetOf("xml", "xmlns")
+        Regex("""xmlns:([A-Za-z_][A-Za-z0-9_.\-]*)""").findAll(openTag).forEach {
+            declared.add(it.groupValues[1])
+        }
+        val used = mutableSetOf<String>()
+        Regex("""(?:</?|\s)([A-Za-z][A-Za-z0-9_.\-]*):""").findAll(cleaned).forEach {
+            val prefix = it.groupValues[1]
+            if (prefix !in declared) used.add(prefix)
+        }
+        if (used.isEmpty()) return cleaned
+        val extra = used.joinToString("") { " xmlns:$it=\"urn:ttml:unbound:$it\"" }
+        val patchedTag = openTag.dropLast(1) + extra + ">"
+        return cleaned.replaceFirst(openTag, patchedTag)
+    }
     
     private fun parseBackgroundSpan(span: Element, parentStartTime: Double): ParsedLine? {
         val bgBegin = span.getAttribute("begin")
         val bgEnd = span.getAttribute("end")
         val bgStartTime = if (bgBegin.isNotEmpty()) parseTime(bgBegin) else parentStartTime
+        val bgEndTime = if (bgEnd.isNotEmpty()) parseTime(bgEnd).takeIf { it > bgStartTime } else null
         
         val spanInfos = mutableListOf<SpanInfo>()
+        val inlineTranslations = mutableListOf<String>()
+        val inlineRomanizations = mutableListOf<String>()
         val childNodes = span.childNodes
         
         for (j in 0 until childNodes.length) {
@@ -170,8 +248,14 @@ object TTMLParser {
                 if (innerSpan?.localName?.lowercase() == "span") {
                     val role = innerSpan.getAttributeByLocalName("role")
                     
-                    // Skip translation and romanization spans
-                    if (role == "x-translation" || role == "x-roman") continue
+                    if (role == "x-translation") {
+                        innerSpan.textContent?.trim()?.takeIf { it.isNotEmpty() }?.let { inlineTranslations.add(it) }
+                        continue
+                    }
+                    if (role == "x-roman") {
+                        innerSpan.textContent?.trim()?.takeIf { it.isNotEmpty() }?.let { inlineRomanizations.add(it) }
+                        continue
+                    }
                     
                     val wordBegin = innerSpan.getAttribute("begin")
                     val wordEnd = innerSpan.getAttribute("end")
@@ -211,7 +295,10 @@ object TTMLParser {
                 words = words,
                 agent = null,
                 isBackground = true,
-                backgroundLines = emptyList()
+                backgroundLines = emptyList(),
+                endTime = bgEndTime,
+                translation = inlineTranslations.joinToString(" ").ifEmpty { null },
+                romanization = inlineRomanizations.joinToString(" ").ifEmpty { null },
             )
         } else null
     }
@@ -308,6 +395,17 @@ object TTMLParser {
                     }
                     appendLine("<$wordsData>")
                 }
+                if (line.endTime != null && line.endTime > line.startTime) {
+                    appendLine("<end:${(line.endTime * 1000).toLong()}>")
+                }
+                if (!line.translation.isNullOrBlank()) {
+                    val cleaned = line.translation.replace(Regex("\\s+"), " ").trim()
+                    appendLine("<tr:$cleaned>")
+                }
+                if (!line.romanization.isNullOrBlank()) {
+                    val cleaned = line.romanization.replace(Regex("\\s+"), " ").trim()
+                    appendLine("<rm:$cleaned>")
+                }
                 
                 // Add background vocals as separate lines
                 line.backgroundLines.forEach { bgLine ->
@@ -324,16 +422,33 @@ object TTMLParser {
                         }
                         appendLine("<$bgWordsData>")
                     }
+                    if (bgLine.endTime != null && bgLine.endTime > bgLine.startTime) {
+                        appendLine("<end:${(bgLine.endTime * 1000).toLong()}>")
+                    }
+                    if (!bgLine.translation.isNullOrBlank()) {
+                        val cleaned = bgLine.translation.replace(Regex("\\s+"), " ").trim()
+                        appendLine("<tr:$cleaned>")
+                    }
+                    if (!bgLine.romanization.isNullOrBlank()) {
+                        val cleaned = bgLine.romanization.replace(Regex("\\s+"), " ").trim()
+                        appendLine("<rm:$cleaned>")
+                    }
                 }
             }
         }
     }
     
     private fun parseTime(timeStr: String): Double {
+        val t = timeStr.trim()
+        if (t.isEmpty()) return 0.0
         return try {
             when {
-                timeStr.contains(":") -> {
-                    val parts = timeStr.split(":")
+                t.endsWith("ms") -> (t.removeSuffix("ms").toDoubleOrNull() ?: 0.0) / 1000.0
+                t.endsWith("s") -> t.removeSuffix("s").toDoubleOrNull() ?: 0.0
+                t.endsWith("m") -> (t.removeSuffix("m").toDoubleOrNull() ?: 0.0) * 60.0
+                t.endsWith("h") -> (t.removeSuffix("h").toDoubleOrNull() ?: 0.0) * 3600.0
+                t.contains(":") -> {
+                    val parts = t.split(":")
                     when (parts.size) {
                         2 -> {
                             val minutes = parts[0].toDouble()
@@ -346,10 +461,10 @@ object TTMLParser {
                             val seconds = parts[2].toDouble()
                             hours * 3600 + minutes * 60 + seconds
                         }
-                        else -> timeStr.toDoubleOrNull() ?: 0.0
+                        else -> t.toDoubleOrNull() ?: 0.0
                     }
                 }
-                else -> timeStr.toDoubleOrNull() ?: 0.0
+                else -> t.toDoubleOrNull() ?: 0.0
             }
         } catch (e: Exception) {
             0.0

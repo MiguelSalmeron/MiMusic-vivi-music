@@ -5,7 +5,6 @@
 
 package com.music.vivi.lyrics
 
-import android.text.format.DateUtils
 import com.atilika.kuromoji.ipadic.Tokenizer
 import com.github.promeg.pinyinhelper.Pinyin
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +13,12 @@ import java.util.Locale
 
 @Suppress("RegExpRedundantEscape")
 object LyricsUtils {
+    private const val MINUTE_IN_MILLIS = 60_000L
+    private const val SECOND_IN_MILLIS = 1_000L
+    private const val INSTRUMENTAL_GAP_MS = 5_000L
+    private const val INTRO_GAP_MS = 5_000L
+    private const val DEFAULT_LINE_DURATION_MS = 4_000L
+
     val LINE_REGEX = "((\\[\\d\\d:\\d\\d\\.\\d{2,3}\\] ?)+)(.+)".toRegex()
     val TIME_REGEX = "\\[(\\d\\d):(\\d\\d)\\.(\\d{2,3})\\]".toRegex()
     
@@ -390,7 +395,7 @@ object LyricsUtils {
                 
                 // Convert to milliseconds
                 val millisPart = if (matchResult.groupValues[3].length == 3) centiseconds else centiseconds * 10
-                val lineTimeMs = minutes * DateUtils.MINUTE_IN_MILLIS + seconds * DateUtils.SECOND_IN_MILLIS + millisPart
+                val lineTimeMs = minutes * MINUTE_IN_MILLIS + seconds * SECOND_IN_MILLIS + millisPart
                 
                 var content = matchResult.groupValues[4].trimStart()
                 
@@ -414,7 +419,17 @@ object LyricsUtils {
                 val plainText = content.replace(Regex("<\\d{1,2}:\\d{2}\\.\\d{2,3}>\\s*"), "").trim()
                 
                 if (plainText.isNotBlank()) {
-                    result.add(LyricsEntry(lineTimeMs, plainText, wordTimings, agent = agent, isBackground = isBackground))
+                    val computedEndMs = wordTimings?.lastOrNull()?.endTime?.let { (it * 1000.0).toLong() } ?: 0L
+                    result.add(
+                        LyricsEntry(
+                            time = lineTimeMs,
+                            text = plainText,
+                            words = wordTimings,
+                            agent = agent,
+                            isBackground = isBackground,
+                            endTime = computedEndMs,
+                        )
+                    )
                 }
             }
         }
@@ -485,6 +500,7 @@ object LyricsUtils {
     
     /**
      * Parse standard synced lyrics format: [MM:SS.mm] text
+     * Also consumes auxiliary `<word:s:e|...>`, `<end:ms>`, `<tr:...>`, `<rm:...>` lines.
      */
     private fun parseStandardLyrics(lines: List<String>): List<LyricsEntry> {
         val result = mutableListOf<LyricsEntry>()
@@ -492,22 +508,69 @@ object LyricsUtils {
         var i = 0
         while (i < lines.size) {
             val line = lines[i]
-            if (!line.trim().startsWith("<") || !line.trim().endsWith(">")) {
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("<") || !trimmed.endsWith(">")) {
                 val entries = parseLine(line, null)
                 if (entries != null) {
-                    val wordTimestamps = if (i + 1 < lines.size) {
-                        val nextLine = lines[i + 1]
-                        if (nextLine.trim().startsWith("<") && nextLine.trim().endsWith(">")) {
-                            parseWordTimestamps(nextLine.trim().removeSurrounding("<", ">"))
-                        } else null
-                    } else null
-                    
-                    if (wordTimestamps != null) {
-                        result.addAll(entries.map { entry ->
-                            LyricsEntry(entry.time, entry.text, wordTimestamps, agent = entry.agent, isBackground = entry.isBackground)
-                        })
-                    } else {
-                        result.addAll(entries)
+                    var wordTimestamps: List<WordTimestamp>? = null
+                    var endTimeMs = 0L
+                    var embeddedTranslation: String? = null
+                    var embeddedTranslationLang: String? = null
+                    var embeddedRomanization: String? = null
+
+                    var j = i + 1
+                    while (j < lines.size) {
+                        val aux = lines[j].trim()
+                        if (!aux.startsWith("<") || !aux.endsWith(">")) break
+                        val inner = aux.removeSurrounding("<", ">")
+                        when {
+                            inner.startsWith("end:") -> {
+                                endTimeMs = inner.removePrefix("end:").toLongOrNull() ?: endTimeMs
+                            }
+                            inner.startsWith("tr@") -> {
+                                val rest = inner.removePrefix("tr@")
+                                val colon = rest.indexOf(':')
+                                if (colon > 0) {
+                                    embeddedTranslationLang = rest.substring(0, colon)
+                                    embeddedTranslation = rest.substring(colon + 1).takeIf { it.isNotBlank() }
+                                }
+                            }
+                            inner.startsWith("tr:") -> {
+                                embeddedTranslation = inner.removePrefix("tr:").takeIf { it.isNotBlank() }
+                            }
+                            inner.startsWith("rm:") -> {
+                                embeddedRomanization = inner.removePrefix("rm:").takeIf { it.isNotBlank() }
+                            }
+                            else -> {
+                                parseWordTimestamps(inner)?.let { wordTimestamps = it }
+                            }
+                        }
+                        j++
+                    }
+                    i = j - 1
+
+                    entries.forEach { entry ->
+                        val resolvedEnd = when {
+                            endTimeMs > entry.time -> endTimeMs
+                            !wordTimestamps.isNullOrEmpty() -> (wordTimestamps!!.last().endTime * 1000.0).toLong().coerceAtLeast(entry.time)
+                            else -> 0L
+                        }
+                        val rebuilt = LyricsEntry(
+                            time = entry.time,
+                            text = entry.text,
+                            words = wordTimestamps,
+                            agent = entry.agent,
+                            isBackground = entry.isBackground,
+                            endTime = resolvedEnd,
+                            embeddedTranslationLang = embeddedTranslationLang,
+                        )
+                        if (embeddedTranslation != null) {
+                            rebuilt.translatedTextFlow.value = embeddedTranslation
+                        }
+                        if (embeddedRomanization != null) {
+                            rebuilt.romanizedTextFlow.value = embeddedRomanization
+                        }
+                        result.add(rebuilt)
                     }
                 }
             }
@@ -520,18 +583,116 @@ object LyricsUtils {
         if (data.isBlank()) return null
         return try {
             data.split("|").mapNotNull { wordData ->
-                val parts = wordData.split(":")
-                if (parts.size == 3) {
-                    WordTimestamp(
-                        text = parts[0],
-                        startTime = parts[1].toDouble(),
-                        endTime = parts[2].toDouble()
-                    )
+                val lastColon = wordData.lastIndexOf(':')
+                val secondLastColon = if (lastColon > 0) wordData.lastIndexOf(':', lastColon - 1) else -1
+                if (lastColon > 0 && secondLastColon > 0) {
+                    val wordText = wordData.substring(0, secondLastColon)
+                    val startTime = wordData.substring(secondLastColon + 1, lastColon).toDoubleOrNull()
+                    val endTime = wordData.substring(lastColon + 1).toDoubleOrNull()
+                    if (wordText.isNotEmpty() && startTime != null && endTime != null) {
+                        WordTimestamp(
+                            text = wordText,
+                            startTime = startTime,
+                            endTime = endTime,
+                        )
+                    } else null
                 } else null
-            }
+            }.takeIf { it.isNotEmpty() }
         } catch (e: Exception) {
             null
         }
+    }
+
+    fun classifySyncTier(lyrics: String?, providerName: String = ""): LyricsSyncTier {
+        val text = lyrics?.trim().orEmpty()
+        if (text.isEmpty() || text == "LYRICS_NOT_FOUND") return LyricsSyncTier.NONE
+        val hasWordData = text.lines().any { line ->
+            val t = line.trim()
+            t.startsWith("<") && t.endsWith(">") &&
+                !t.startsWith("<end:") && !t.startsWith("<tr:") && !t.startsWith("<tr@") && !t.startsWith("<rm:") &&
+                t.count { it == ':' } >= 2
+        } || RICH_SYNC_WORD_REGEX.containsMatchIn(text)
+        if (hasWordData) return LyricsSyncTier.WORD_SYNCED
+
+        val syncedLines = text.lines().count { TIME_REGEX.containsMatchIn(it) }
+        if (syncedLines >= 2) {
+            return if (providerName == "OriginalRetimed") {
+                LyricsSyncTier.ORIGINAL_RETIMED
+            } else {
+                LyricsSyncTier.LINE_SYNCED
+            }
+        }
+        return LyricsSyncTier.PLAIN
+    }
+
+    fun insertInstrumentals(
+        entries: List<LyricsEntry>,
+        songDurationMs: Long = 0L,
+    ): List<LyricsEntry> {
+        if (entries.isEmpty()) return entries
+        val out = ArrayList<LyricsEntry>(entries.size + 4)
+
+        val firstNonEmpty = entries.firstOrNull { it.text.isNotBlank() }
+        if (firstNonEmpty != null && firstNonEmpty.time > INTRO_GAP_MS) {
+            out.add(
+                LyricsEntry(
+                    time = 0L,
+                    text = "♪",
+                    endTime = firstNonEmpty.time,
+                    isInstrumental = true,
+                )
+            )
+        }
+
+        for (index in entries.indices) {
+            val current = entries[index]
+            val next = entries.getOrNull(index + 1)
+            val wordEndMs = current.words?.lastOrNull()?.let { (it.endTime * 1000.0).toLong() } ?: 0L
+            val explicitEnd = maxOf(current.endTime, wordEndMs)
+            val effectiveEnd = when {
+                explicitEnd > current.time -> explicitEnd
+                next != null -> minOf(next.time, current.time + DEFAULT_LINE_DURATION_MS)
+                songDurationMs > current.time -> songDurationMs
+                else -> current.time + DEFAULT_LINE_DURATION_MS
+            }
+            val normalizedCurrent = if (current.endTime <= current.time && effectiveEnd > current.time) {
+                current.copy(endTime = effectiveEnd)
+            } else {
+                current
+            }
+            out.add(normalizedCurrent)
+
+            if (next != null) {
+                val gap = next.time - effectiveEnd
+                if (gap > INSTRUMENTAL_GAP_MS) {
+                    out.add(
+                        LyricsEntry(
+                            time = effectiveEnd,
+                            text = "♪",
+                            endTime = next.time,
+                            isInstrumental = true,
+                        )
+                    )
+                }
+            }
+        }
+
+        val lastEnd = entries.maxOfOrNull { entry ->
+            val wordEndMs = entry.words?.lastOrNull()?.let { (it.endTime * 1000.0).toLong() } ?: 0L
+            maxOf(entry.endTime, wordEndMs, entry.time)
+        } ?: 0L
+        if (songDurationMs > 0L && songDurationMs - lastEnd > INSTRUMENTAL_GAP_MS) {
+            out.add(
+                LyricsEntry(
+                    time = lastEnd,
+                    text = "♪",
+                    endTime = songDurationMs,
+                    isInstrumental = true,
+                )
+            )
+        }
+
+        return out
     }
 
     private fun parseLine(line: String, words: List<WordTimestamp>? = null): List<LyricsEntry>? {
@@ -565,7 +726,7 @@ object LyricsUtils {
                 if (milString.length == 2) {
                     mil *= 10
                 }
-                val time = min * DateUtils.MINUTE_IN_MILLIS + sec * DateUtils.SECOND_IN_MILLIS + mil
+                val time = min * MINUTE_IN_MILLIS + sec * SECOND_IN_MILLIS + mil
                 LyricsEntry(time, text, words, agent = agent, isBackground = isBackground)
             }.toList()
     }

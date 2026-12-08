@@ -73,6 +73,7 @@ import com.music.vivi.db.entities.SongEntity
 import com.music.vivi.extensions.toMediaItem
 import com.music.vivi.models.MediaMetadata
 import com.music.vivi.models.toMediaMetadata
+import com.music.vivi.playback.DownloadHealthStatus
 import com.music.vivi.playback.ExoDownloadService
 import com.music.vivi.playback.queues.YouTubeQueue
 import com.music.vivi.ui.component.ListDialog
@@ -102,7 +103,9 @@ fun YouTubeSongMenu(
     val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current ?: return
     val librarySong by database.song(song.id).collectAsStateWithLifecycle(initialValue = null)
-    val download by LocalDownloadUtil.current.getDownload(song.id).collectAsStateWithLifecycle(initialValue = null)
+    val downloadUtil = LocalDownloadUtil.current
+    val download by downloadUtil.getDownload(song.id).collectAsStateWithLifecycle(initialValue = null)
+    val health by downloadUtil.getHealth(song.id).collectAsStateWithLifecycle(initialValue = null)
     val coroutineScope = rememberCoroutineScope()
     val syncUtils = LocalSyncUtils.current
     val listenTogetherManager = LocalListenTogetherManager.current
@@ -483,8 +486,38 @@ fun YouTubeSongMenu(
         item {
             Material3MenuGroup(
                 expressive = true,
-                items = listOf(
-                    when (download?.state) {
+                items = buildList {
+                    if (health?.status == DownloadHealthStatus.NEEDS_REPAIR || health?.status == DownloadHealthStatus.WAITING_FOR_WIFI) {
+                        add(
+                            Material3MenuItemData(
+                                title = { Text(text = stringResource(R.string.download_repair_now)) },
+                                description = {
+                                    Text(
+                                        text = stringResource(
+                                            if (health?.status == DownloadHealthStatus.WAITING_FOR_WIFI) {
+                                                R.string.download_waiting_wifi
+                                            } else {
+                                                R.string.download_needs_repair
+                                            }
+                                        )
+                                    )
+                                },
+                                icon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.sync),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    downloadUtil.repairSong(song.id)
+                                    onDismiss()
+                                }
+                            )
+                        )
+                    }
+                    add(
+                        when (download?.state) {
                         Download.STATE_COMPLETED -> {
                             Material3MenuItemData(
                                 title = {
@@ -557,8 +590,9 @@ fun YouTubeSongMenu(
                         }
                     }
                 )
-            )
-        }
+            }
+        )
+    }
 
         item { Spacer(modifier = Modifier.height(12.dp)) }
 

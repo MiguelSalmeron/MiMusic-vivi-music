@@ -301,14 +301,14 @@
     <string name="wrapped_total_artists_subtitle">artiști unici</string>
     <string name="wrapped_total_songs_title">Ai ascultat</string>
     <string name="wrapped_total_songs_subtitle">(de) melodii unice</string>
-    <string name="wrapped_intro_title">vivimusic</string>
+    <string name="wrapped_intro_title">MIMUSIC</string>
     <string name="wrapped_intro_subtitle">este timpul să vedem ce ai ascultat</string>
     <string name="wrapped_intro_button">să mergem!</string>
-    <string name="wrapped_end_thanks">Mulțumim că asculți folosind vivimusic!</string>
+    <string name="wrapped_end_thanks">Mulțumim că asculți folosind MIMUSIC!</string>
     <string name="wrapped_end_create_playlist">Creează-ți playlistul tău Wrapped</string>
     <string name="wrapped_end_creating_playlist">Se creează...</string>
     <string name="wrapped_end_playlist_saved">Playlist salvat</string>
-    <string name="wrapped_logo_content_description">Logo-ul vivimusic</string>
+    <string name="wrapped_logo_content_description">Logo-ul MIMUSIC</string>
     <string name="wrapped_year">2025</string>
     <string name="wrapped_ready_title">WRAPPED-UL TĂU ESTE GATA!</string>
     <string name="wrapped_ready_subtitle">Este timpul să vedem ce ai apreciat în acest an.</string>

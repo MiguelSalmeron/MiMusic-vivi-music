@@ -296,14 +296,14 @@
     <string name="wrapped_total_artists_subtitle">独特的音乐人</string>
     <string name="wrapped_total_songs_title">您听了</string>
     <string name="wrapped_total_songs_subtitle">独特的歌曲</string>
-    <string name="wrapped_intro_title">vivimusic</string>
+    <string name="wrapped_intro_title">MIMUSIC</string>
     <string name="wrapped_intro_subtitle">是时候看看您最近听了什么了</string>
     <string name="wrapped_intro_button">让我们开始吧!</string>
-    <string name="wrapped_end_thanks">感谢您使用 vivimusic 听歌!</string>
+    <string name="wrapped_end_thanks">感谢您使用 MIMUSIC 听歌!</string>
     <string name="wrapped_end_create_playlist">创建您的年度总结播放列表</string>
     <string name="wrapped_end_creating_playlist">正在创建…</string>
     <string name="wrapped_end_playlist_saved">播放列表已保存</string>
-    <string name="wrapped_logo_content_description">vivimusic 徽标</string>
+    <string name="wrapped_logo_content_description">MIMUSIC 徽标</string>
     <string name="wrapped_year">2025</string>
     <string name="wrapped_ready_title">您的年度总结已准备好！</string>
     <string name="wrapped_ready_subtitle">是时候看看您今年最喜欢什么了.</string>

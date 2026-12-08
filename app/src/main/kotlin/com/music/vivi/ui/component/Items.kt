@@ -94,6 +94,7 @@ import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
 import androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING
 import androidx.media3.exoplayer.offline.Download.STATE_QUEUED
+import com.music.vivi.playback.DownloadHealthStatus
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.music.innertube.YouTube
@@ -116,6 +117,7 @@ import com.music.vivi.constants.ListThumbnailSize
 import com.music.vivi.constants.SmallGridThumbnailHeight
 import com.music.vivi.constants.SwipeToSongKey
 import com.music.vivi.constants.ThumbnailCornerRadius
+import com.music.vivi.ui.karaoke.tvFocusHighlightOnly
 import com.music.vivi.db.entities.Album
 import com.music.vivi.db.entities.Artist
 import com.music.vivi.db.entities.EventWithSong
@@ -172,10 +174,11 @@ inline fun ListItem(
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .padding(vertical = 2.dp)
+        modifier = Modifier
+            .padding(vertical = 2.dp, horizontal = 16.dp)
             .height(ListItemHeight)
-            .padding(horizontal = 16.dp)
+            .tvFocusHighlightOnly(shape = shape, focusScale = 1.02f)
+            .then(modifier)
             .clip(shape)
             .background(color = containerColor)
     ) {
@@ -319,15 +322,15 @@ fun GridItem(
 ) {
     val gridHeight = currentGridThumbnailHeight()
     Column(
-        modifier = if (fillMaxWidth) {
-            modifier
+        modifier = (if (fillMaxWidth) {
+            Modifier
                 .padding(12.dp)
                 .fillMaxWidth()
         } else {
-            modifier
+            Modifier
                 .padding(12.dp)
                 .width(gridHeight * thumbnailRatio)
-        }
+        }).tvFocusHighlightOnly(shape = RoundedCornerShape(12.dp), focusScale = 1.04f).then(modifier)
     ) {
         BoxWithConstraints(
             contentAlignment = Alignment.Center,
@@ -408,9 +411,12 @@ fun SongListItem(
             Icon.Library()
         }
         if (showDownloadIcon) {
-            val download by LocalDownloadUtil.current.getDownload(song.id)
+            val downloadUtil = LocalDownloadUtil.current
+            val download by downloadUtil.getDownload(song.id)
                 .collectAsStateWithLifecycle(initialValue = null)
-            Icon.Download(download?.state)
+            val health by downloadUtil.getHealth(song.id)
+                .collectAsStateWithLifecycle(initialValue = null)
+            Icon.Download(download?.state, health?.status)
         }
     },
     isSelected: Boolean = false,
@@ -614,8 +620,10 @@ fun SongGridItem(
             Icon.Library()
         }
         if (showDownloadIcon) {
-            val download by LocalDownloadUtil.current.getDownload(song.id).collectAsStateWithLifecycle(initialValue = null)
-            Icon.Download(download?.state)
+            val downloadUtil = LocalDownloadUtil.current
+            val download by downloadUtil.getDownload(song.id).collectAsStateWithLifecycle(initialValue = null)
+            val health by downloadUtil.getHealth(song.id).collectAsStateWithLifecycle(initialValue = null)
+            Icon.Download(download?.state, health?.status)
         }
     },
     isActive: Boolean = false,
@@ -1165,8 +1173,10 @@ fun YouTubeListItem(
         }
         if (item.explicit) Icon.Explicit()
         if (item is SongItem) {
-            val download by LocalDownloadUtil.current.getDownload(item.id).collectAsStateWithLifecycle(null)
-            Icon.Download(download?.state)
+            val downloadUtil = LocalDownloadUtil.current
+            val download by downloadUtil.getDownload(item.id).collectAsStateWithLifecycle(null)
+            val health by downloadUtil.getHealth(item.id).collectAsStateWithLifecycle(null)
+            Icon.Download(download?.state, health?.status)
         }
     },
     shape: Shape = RectangleShape,
@@ -1240,8 +1250,10 @@ fun YouTubeGridItem(
         if (item.explicit) Icon.Explicit()
         // if (item is SongItem && song?.song?.inLibrary != null) Icon.Library()
         if (item is SongItem) {
-            val download by LocalDownloadUtil.current.getDownload(item.id).collectAsStateWithLifecycle(null)
-            Icon.Download(download?.state)
+            val downloadUtil = LocalDownloadUtil.current
+            val download by downloadUtil.getDownload(item.id).collectAsStateWithLifecycle(null)
+            val health by downloadUtil.getHealth(item.id).collectAsStateWithLifecycle(null)
+            Icon.Download(download?.state, health?.status)
         }
     },
     thumbnailRatio: Float = if (item is SongItem) 16f / 9 else 1f,
@@ -1931,19 +1943,50 @@ object Icon {
     }
 
     @Composable
-    fun Download(state: Int?) {
-        when (state) {
-            STATE_COMPLETED -> Icon(
+    fun Download(state: Int?, healthStatus: DownloadHealthStatus? = null) {
+        val effectiveStatus = healthStatus ?: when (state) {
+            STATE_COMPLETED -> DownloadHealthStatus.READY_OFFLINE
+            STATE_QUEUED, STATE_DOWNLOADING -> DownloadHealthStatus.DOWNLOADING
+            else -> DownloadHealthStatus.NOT_DOWNLOADED
+        }
+
+        when (effectiveStatus) {
+            DownloadHealthStatus.READY_OFFLINE -> Icon(
                 painter = painterResource(R.drawable.offline),
-                contentDescription = null,
+                contentDescription = stringResource(R.string.download_ready_offline),
                 modifier = Modifier
                     .size(18.dp)
                     .padding(end = 2.dp)
             )
-            STATE_QUEUED, STATE_DOWNLOADING -> CircularProgressIndicator(
+            DownloadHealthStatus.DOWNLOADING,
+            DownloadHealthStatus.REPAIRING -> CircularProgressIndicator(
                 strokeWidth = 2.dp,
                 modifier = Modifier
                     .size(16.dp)
+                    .padding(end = 2.dp)
+            )
+            DownloadHealthStatus.NEEDS_REPAIR -> Icon(
+                painter = painterResource(R.drawable.warning),
+                contentDescription = stringResource(R.string.download_needs_repair),
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .size(18.dp)
+                    .padding(end = 2.dp)
+            )
+            DownloadHealthStatus.WAITING_FOR_WIFI -> Icon(
+                painter = painterResource(R.drawable.sync),
+                contentDescription = stringResource(R.string.download_waiting_wifi),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(18.dp)
+                    .padding(end = 2.dp)
+            )
+            DownloadHealthStatus.NEEDS_VERIFICATION -> Icon(
+                painter = painterResource(R.drawable.offline),
+                contentDescription = stringResource(R.string.download_ready_offline),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .size(18.dp)
                     .padding(end = 2.dp)
             )
             else -> { /* no icon */ }

@@ -19,9 +19,9 @@ import kotlin.math.abs
 
 /**
  * Unison Lyrics Library
- * Crowdsourced lyrics API: https://unison.boidu.dev
+ * Crowdsourced lyrics API: https://unison.betterlyrics.org
  * Data licensed under ODbL-1.0. Attribution required:
- * "Lyrics from Unison (https://unison.boidu.dev)"
+ * "Lyrics from Unison (https://unison.betterlyrics.org)"
  */
 object Unison {
 
@@ -36,7 +36,7 @@ object Unison {
                 )
             }
             defaultRequest {
-                url("https://unison.boidu.dev")
+                url("https://unison.betterlyrics.org")
             }
             expectSuccess = false
         }

@@ -235,14 +235,14 @@
     <string name="wrapped_total_artists_subtitle">artistas únicos</string>
     <string name="wrapped_total_songs_title">Tu ouviste a</string>
     <string name="wrapped_total_songs_subtitle">músicas únicas</string>
-    <string name="wrapped_intro_title">vivimusic</string>
+    <string name="wrapped_intro_title">MIMUSIC</string>
     <string name="wrapped_intro_subtitle">está na hora de ver o que andaste a ouvir</string>
     <string name="wrapped_intro_button">vamos lá!</string>
-    <string name="wrapped_end_thanks">Obrigado por ouvires com o vivimusic!</string>
+    <string name="wrapped_end_thanks">Obrigado por ouvires com o MIMUSIC!</string>
     <string name="wrapped_end_create_playlist">Criar a tua lista de reprodução do Wrapped</string>
     <string name="wrapped_end_creating_playlist">A criar...</string>
     <string name="wrapped_end_playlist_saved">Lista de reprodução guardada</string>
-    <string name="wrapped_logo_content_description">Logo do vivimusic</string>
+    <string name="wrapped_logo_content_description">Logo do MIMUSIC</string>
     <string name="wrapped_year">2026</string>
     <string name="wrapped_ready_title">O TEU WRAPPED ESTÁ PRONTO!</string>
     <string name="wrapped_ready_subtitle">Está na hora de ver o que amaste este ano.</string>

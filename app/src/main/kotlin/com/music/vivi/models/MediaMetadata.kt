@@ -31,7 +31,15 @@ data class MediaMetadata(
     val libraryAddToken: String? = null,
     val libraryRemoveToken: String? = null,
     val suggestedBy: String? = null,
+    val playlistKey: String? = null,
+    val playlistName: String? = null,
+    val playlistThumbnailUrl: String? = null,
 ) : Serializable {
+    private companion object {
+        // Pinned so persisted queues stay readable when fields are added in future builds.
+        const val serialVersionUID: Long = 1L
+    }
+
     val isVideoSong: Boolean
         get() = musicVideoType != null && musicVideoType != MUSIC_VIDEO_TYPE_ATV
 

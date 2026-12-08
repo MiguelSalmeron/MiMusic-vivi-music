@@ -319,14 +319,14 @@
     <string name="wrapped_total_artists_subtitle">artistas únicos</string>
     <string name="wrapped_total_songs_title">Escuchaste</string>
     <string name="wrapped_total_songs_subtitle">canciones únicas</string>
-    <string name="wrapped_intro_title">vivimusic</string>
+    <string name="wrapped_intro_title">MIMUSIC</string>
     <string name="wrapped_intro_subtitle">es hora de ver lo que estuviste escuchando</string>
     <string name="wrapped_intro_button">¡vamos!</string>
-    <string name="wrapped_end_thanks">¡Gracias por escuchar con vivimusic!</string>
+    <string name="wrapped_end_thanks">¡Gracias por escuchar con MIMUSIC!</string>
     <string name="wrapped_end_create_playlist">Crea tu lista de reproducción Recap</string>
     <string name="wrapped_end_creating_playlist">Creando...</string>
     <string name="wrapped_end_playlist_saved">Lista de reproducción guardada</string>
-    <string name="wrapped_logo_content_description">Logo de vivimusic</string>
+    <string name="wrapped_logo_content_description">Logo de MIMUSIC</string>
     <string name="wrapped_year">2025</string>
     <string name="wrapped_ready_title">¡TU RECAP ESTÁ LISTO!</string>
     <string name="wrapped_ready_subtitle">Hora de ver lo que te gustó este año.</string>

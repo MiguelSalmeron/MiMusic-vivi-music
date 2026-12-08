@@ -275,14 +275,14 @@
     <string name="wrapped_total_artists_subtitle">artis unik</string>
     <string name="wrapped_total_songs_title">Anda telah mendengarkan</string>
     <string name="wrapped_total_songs_subtitle">lagu unik</string>
-    <string name="wrapped_intro_title">vivimusic</string>
+    <string name="wrapped_intro_title">MIMUSIC</string>
     <string name="wrapped_intro_subtitle">saatnya melihat apa yang telah Anda dengarkan</string>
     <string name="wrapped_intro_button">ayo mulai!</string>
-    <string name="wrapped_end_thanks">Terima kasih telah mendengarkan bersama vivimusic!</string>
+    <string name="wrapped_end_thanks">Terima kasih telah mendengarkan bersama MIMUSIC!</string>
     <string name="wrapped_end_create_playlist">Buat Playlist Wrapped Anda</string>
     <string name="wrapped_end_creating_playlist">Membuat...</string>
     <string name="wrapped_end_playlist_saved">Playlist Tersimpan</string>
-    <string name="wrapped_logo_content_description">Logo vivimusic</string>
+    <string name="wrapped_logo_content_description">Logo MIMUSIC</string>
     <string name="wrapped_year">2025</string>
     <string name="wrapped_ready_title">WRAPPED ANDA SUDAH SIAP!</string>
     <string name="wrapped_ready_subtitle">Saatnya melihat apa yang Anda sukai sepanjang tahun ini.</string>

@@ -119,6 +119,8 @@ import com.music.vivi.constants.ScrobbleDelayPercentKey
 import com.music.vivi.constants.ScrobbleDelaySecondsKey
 import com.music.vivi.constants.ScrobbleMinSongDurationKey
 import com.music.vivi.constants.ShowLyricsKey
+import com.music.vivi.constants.TvKaraokeMode
+import com.music.vivi.constants.TvKaraokeModeKey
 import com.music.vivi.constants.ShuffleModeKey
 import com.music.vivi.constants.ShufflePlaylistFirstKey
 import com.music.vivi.constants.PreventDuplicateTracksInQueueKey
@@ -137,6 +139,7 @@ import com.music.vivi.db.MusicDatabase
 import com.music.vivi.db.entities.Event
 import com.music.vivi.db.entities.FormatEntity
 import com.music.vivi.db.entities.LyricsEntity
+import com.music.vivi.db.entities.PlaylistOriginEntity
 import com.music.vivi.db.entities.RelatedSongMap
 import com.music.vivi.db.entities.Song
 import com.music.vivi.di.ApplicationScope
@@ -157,6 +160,7 @@ import com.music.vivi.extensions.toEnum
 import com.music.vivi.extensions.toMediaItem
 import com.music.vivi.extensions.toPersistQueue
 import com.music.vivi.extensions.toQueue
+import com.music.vivi.utils.isTv
 import com.music.vivi.extensions.withPlayerState
 import com.music.vivi.lyrics.LyricsHelper
 import com.music.vivi.models.PersistPlayerState
@@ -400,6 +404,9 @@ class MusicService :
     @Inject
     @DownloadCache
     lateinit var downloadCache: SimpleCache
+
+    @Inject
+    lateinit var downloadUtil: DownloadUtil
 
     lateinit var player: ExoPlayer
         private set
@@ -679,6 +686,15 @@ class MusicService :
 
                     // Reload current song with new quality
                     val mediaId = player.currentMediaItem?.mediaId ?: return@collect
+                    val hasDownloadedAudio = withContext(Dispatchers.IO) {
+                        downloadCache.getCachedSpans(mediaId).isNotEmpty()
+                    }
+                    if (hasDownloadedAudio) {
+                        bypassCacheForQualityChange.remove(mediaId)
+                        Timber.tag(TAG).d("Keeping downloaded audio for $mediaId after quality change")
+                        return@collect
+                    }
+
                     val currentPosition = player.currentPosition
                     val wasPlaying = player.isPlaying
                     val currentIndex = player.currentMediaItemIndex
@@ -692,8 +708,7 @@ class MusicService :
                     withContext(Dispatchers.IO) {
                         try {
                             playerCache.removeResource(mediaId)
-                            downloadCache.removeResource(mediaId)
-                            Timber.tag("MusicService").d("Cleared player and download cache for $mediaId")
+                            Timber.tag("MusicService").d("Cleared player cache for $mediaId")
                         } catch (e: Exception) {
                             Timber.tag("MusicService").e(e, "Failed to clear cache for $mediaId")
                         }
@@ -798,22 +813,37 @@ class MusicService :
 
         combine(
             currentMediaMetadata.distinctUntilChangedBy { it?.id },
-            dataStore.data.map { it[ShowLyricsKey] ?: false }.distinctUntilChanged(),
-        ) { mediaMetadata, showLyrics ->
-            mediaMetadata to showLyrics
-        }.collectLatest(scope) { (mediaMetadata, showLyrics) ->
-            if (showLyrics && mediaMetadata != null && database.lyrics(mediaMetadata.id)
-                    .first() == null
-            ) {
-                val lyricsWithProvider = lyricsHelper.getLyrics(mediaMetadata)
-                database.query {
-                    upsert(
-                        LyricsEntity(
-                            id = mediaMetadata.id,
-                            lyrics = lyricsWithProvider.lyrics,
-                            provider = lyricsWithProvider.provider,
-                        ),
+            dataStore.data.map { prefs ->
+                val showLyrics = prefs[ShowLyricsKey] ?: false
+                val tvMode = prefs[TvKaraokeModeKey].toEnum(TvKaraokeMode.AUTO)
+                val isTvKaraoke = tvMode == TvKaraokeMode.ENABLED ||
+                    (tvMode == TvKaraokeMode.AUTO && this@MusicService.isTv())
+                showLyrics || isTvKaraoke
+            }.distinctUntilChanged(),
+        ) { mediaMetadata, shouldPrefetchLyrics ->
+            mediaMetadata to shouldPrefetchLyrics
+        }.collectLatest(scope) { (mediaMetadata, shouldPrefetchLyrics) ->
+            if (shouldPrefetchLyrics && mediaMetadata != null) {
+                val existing = database.lyrics(mediaMetadata.id).first()
+                val needsFetch = existing == null || (
+                    existing.lyrics == LyricsEntity.LYRICS_NOT_FOUND &&
+                        !lyricsHelper.isRecentlyConfirmedNone(mediaMetadata.id)
                     )
+                if (needsFetch) {
+                    val lyricsWithProvider = lyricsHelper.getLyrics(mediaMetadata)
+                    if (lyricsWithProvider.lyrics != LyricsEntity.LYRICS_NOT_FOUND ||
+                        lyricsWithProvider.allProvidersAnswered
+                    ) {
+                        database.query {
+                            upsert(
+                                LyricsEntity(
+                                    id = mediaMetadata.id,
+                                    lyrics = lyricsWithProvider.lyrics,
+                                    provider = lyricsWithProvider.provider,
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1011,8 +1041,16 @@ class MusicService :
         if (!file.exists()) return null
         return runCatching {
             ObjectInputStream(file.inputStream().buffered()).use { it.readObject() as T }
-        }.onFailure {
-            Timber.tag(TAG).w(it, "Failed to read %s", name)
+        }.onFailure { error ->
+            Timber.tag(TAG).w(error, "Failed to read %s", name)
+            if (error is java.io.InvalidClassException ||
+                error is java.io.StreamCorruptedException ||
+                error is java.io.OptionalDataException
+            ) {
+                // A queue saved by an older build cannot be read anymore; drop it instead of
+                // retrying on every start.
+                runCatching { file.delete() }
+            }
         }.getOrNull()
     }
 
@@ -1949,6 +1987,7 @@ class MusicService :
         previousMediaItemIndex = player.currentMediaItemIndex
 
         if (mediaItem != null) {
+            downloadUtil.checkHealthAsync(mediaItem.mediaId)
             scope.launch(Dispatchers.IO) {
                 recoverSong(mediaItem.mediaId)
             }
@@ -2423,6 +2462,7 @@ class MusicService :
         }
 
         val mediaId = player.currentMediaItem?.mediaId
+        mediaId?.let(downloadUtil::checkHealthAsync)
         Timber.tag(TAG).w(error, "Player error occurred for $mediaId: errorCode=${error.errorCode}, message=${error.message}")
         reportException(error)
 
@@ -2907,22 +2947,16 @@ class MusicService :
                 return@Factory dataSpec
             }
 
+            if (downloadCache.isRequestCached(mediaId, dataSpec.position, dataSpec.length)) {
+                bypassCacheForQualityChange.remove(mediaId)
+                return@Factory dataSpec
+            }
+
             // Check if we need to bypass cache for quality change
             val shouldBypassCache = bypassCacheForQualityChange.contains(mediaId)
 
             if (!shouldBypassCache) {
-                val contentLength = runBlocking(Dispatchers.IO) {
-                    database.song(mediaId).first()?.format?.contentLength
-                }
-                val requiredLength = when {
-                    dataSpec.length >= 0 -> dataSpec.length
-                    contentLength != null -> (contentLength - dataSpec.position).coerceAtLeast(1)
-                    else -> CHUNK_LENGTH
-                }
-
-                if (downloadCache.isCached(mediaId, dataSpec.position, requiredLength) ||
-                    playerCache.isCached(mediaId, dataSpec.position, requiredLength)
-                ) {
+                if (playerCache.isRequestCached(mediaId, dataSpec.position, dataSpec.length)) {
                     return@Factory dataSpec
                 }
 
@@ -3085,14 +3119,33 @@ class MusicService :
         if (playbackStats.totalPlayTimeMs >= historyDurationMs &&
             !dataStore.get(PauseListenHistoryKey, false)
         ) {
+            val meta = mediaItem.metadata
+            val playlistKey = meta?.playlistKey
+            val playlistName = meta?.playlistName
+            val playlistThumb = meta?.playlistThumbnailUrl
+
             database.query {
                 incrementTotalPlayTime(mediaItem.mediaId, playbackStats.totalPlayTimeMs)
+                if (playlistKey != null) {
+                    val fallbackName = playlistName?.takeIf { it.isNotBlank() } ?: "Playlist"
+                    insertOrUpdatePlaylistOrigin(
+                        PlaylistOriginEntity(
+                            key = playlistKey,
+                            localId = if (playlistKey.startsWith("local:")) playlistKey.removePrefix("local:") else null,
+                            browseId = if (playlistKey.startsWith("remote:")) playlistKey.removePrefix("remote:") else null,
+                            name = fallbackName,
+                            thumbnailUrl = playlistThumb,
+                            lastSeenAt = LocalDateTime.now(),
+                        )
+                    )
+                }
                 try {
                     insert(
                         Event(
                             songId = mediaItem.mediaId,
                             timestamp = LocalDateTime.now(),
                             playTime = playbackStats.totalPlayTimeMs,
+                            playlistKey = playlistKey,
                         ),
                     )
                 } catch (_: SQLException) {

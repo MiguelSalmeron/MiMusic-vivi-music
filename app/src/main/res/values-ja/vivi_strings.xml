@@ -286,7 +286,7 @@
     <string name="listen_together">Listen Together</string>
     <string name="decryption_library_pipepipe_api">PipePipe API</string>
     <string name="play_pause">再生/停止</string>
-    <string name="wrapped_intro_title">vivimusic</string>
+    <string name="wrapped_intro_title">MIMUSIC</string>
     <string name="apple_music_style">Apple Music</string>
     <string name="karaoke">カラオケ</string>
     <string name="none">なし</string>
@@ -440,8 +440,8 @@
     <string name="wrapped_total_songs_subtitle">ユニークな曲数</string>
     <string name="wrapped_intro_subtitle">これまでに聴いてきた音楽を振り返りましょう</string>
     <string name="wrapped_intro_button">さあ、始めよう！</string>
-    <string name="wrapped_end_thanks">vivimusicで聴いてくれてありがとう！</string>
-    <string name="wrapped_logo_content_description">vivimusicロゴ</string>
+    <string name="wrapped_end_thanks">MIMUSICで聴いてくれてありがとう！</string>
+    <string name="wrapped_logo_content_description">MIMUSICロゴ</string>
     <string name="wrapped_ready_title">あなたのWrappedが完成しました！</string>
     <string name="wrapped_ready_subtitle">今年あなたが夢中になった音楽を見てみましょう。</string>
     <string name="wrapped_thank_you">聴いてくれてありがとう</string>

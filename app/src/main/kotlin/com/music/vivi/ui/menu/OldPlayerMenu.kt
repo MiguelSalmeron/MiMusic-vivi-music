@@ -58,6 +58,7 @@ import com.music.vivi.constants.ListItemHeight
 import com.music.vivi.extensions.toggleRepeatMode
 import com.music.vivi.listentogether.RoomRole
 import com.music.vivi.models.MediaMetadata
+import com.music.vivi.playback.DownloadHealthStatus
 import com.music.vivi.playback.ExoDownloadService
 import com.music.vivi.ui.component.BottomSheetState
 import com.music.vivi.ui.component.ListDialog
@@ -98,7 +99,9 @@ fun OldPlayerMenu(
     val castVolume by castHandler?.castVolume?.collectAsStateWithLifecycle() ?: remember { mutableFloatStateOf(1f) }
     val castDeviceName by castHandler?.castDeviceName?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<String?>(null) }
 
-    val download by LocalDownloadUtil.current.getDownload(mediaMetadata.id).collectAsStateWithLifecycle(initialValue = null)
+    val downloadUtil = LocalDownloadUtil.current
+    val download by downloadUtil.getDownload(mediaMetadata.id).collectAsStateWithLifecycle(initialValue = null)
+    val health by downloadUtil.getHealth(mediaMetadata.id).collectAsStateWithLifecycle(initialValue = null)
 
     val listenTogetherManager = LocalListenTogetherManager.current
     val listenTogetherRoleState = listenTogetherManager?.role?.collectAsStateWithLifecycle(initialValue = RoomRole.NONE)
@@ -321,6 +324,36 @@ fun OldPlayerMenu(
                     }
 
                     // Download
+                    if (health?.status == DownloadHealthStatus.NEEDS_REPAIR || health?.status == DownloadHealthStatus.WAITING_FOR_WIFI) {
+                        add(
+                            Material3MenuItemData(
+                                title = { Text(text = stringResource(R.string.download_repair_now)) },
+                                description = {
+                                    Text(
+                                        text = stringResource(
+                                            if (health?.status == DownloadHealthStatus.WAITING_FOR_WIFI) {
+                                                R.string.download_waiting_wifi
+                                            } else {
+                                                R.string.download_needs_repair
+                                            }
+                                        )
+                                    )
+                                },
+                                icon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.sync),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                },
+                                onClick = {
+                                    downloadUtil.repairSong(mediaMetadata.id)
+                                    onDismiss()
+                                }
+                            )
+                        )
+                    }
                     when (download?.state) {
                         Download.STATE_COMPLETED -> {
                             add(

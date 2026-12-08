@@ -15,14 +15,16 @@ import com.music.vivi.constants.PreferredLyricsProvider
 object LyricsProviderRegistry {
     private val providerMap = mapOf(
         "YouLyPlus"       to YouLyPlusLyricsProvider,
+        "Unison"          to UnisonLyricsProvider,
         "Paxsenix"        to PaxSenixLyricsProvider,
         "BetterLyrics"    to BetterLyricsProvider,
-        "Musixmatch"      to MusixmatchLyricsProvider,
+        "NetEase"         to NetEaseLyricsProvider,
         "LrcLib"          to LrcLibLyricsProvider,
+        "Musixmatch"      to MusixmatchLyricsProvider,
         "Kugou"           to KuGouLyricsProvider,
-        "Unison"          to UnisonLyricsProvider,
         "YouTubeSubtitle" to YouTubeSubtitleLyricsProvider,
         "YouTubeMusic"    to YouTubeLyricsProvider,
+        "OriginalRetimed" to OriginalRetimedLyricsProvider,
     )
 
     val providerNames = providerMap.keys.toList()
@@ -31,22 +33,26 @@ object LyricsProviderRegistry {
 
     fun deserializeProviderOrder(orderString: String): List<String> {
         if (orderString.isBlank()) return getDefaultProviderOrder()
-        return orderString.split(",").map { it.trim() }.filter { it in providerNames }
+        val configured = orderString.split(",").map { it.trim() }.filter { it in providerNames }.distinct()
+        val missing = getDefaultProviderOrder().filter { it !in configured }
+        return configured + missing
     }
 
     fun serializeProviderOrder(providers: List<String>): String =
         providers.filter { it in providerNames }.joinToString(",")
 
     fun getDefaultProviderOrder(): List<String> = listOf(
-        "Musixmatch",
         "YouLyPlus",
+        "Unison",
         "Paxsenix",
         "BetterLyrics",
+        "NetEase",
         "LrcLib",
+        "Musixmatch",
         "Kugou",
-        "Unison",
         "YouTubeSubtitle",
         "YouTubeMusic",
+        "OriginalRetimed",
     )
 
     fun getOrderedProviders(orderString: String): List<LyricsProvider> =
@@ -72,6 +78,8 @@ object LyricsProviderRegistry {
         "LrcLib"          -> "LrcLib"
         "Kugou"           -> "KuGou"
         "Unison"          -> "Unison"
+        "NetEase"         -> "NetEase"
+        "OriginalRetimed" -> "LRCLib (Retimed)"
         "YouTubeSubtitle" -> "YouTube Subtitle"
         "YouTubeMusic"    -> "YouTube Music"
         else              -> name

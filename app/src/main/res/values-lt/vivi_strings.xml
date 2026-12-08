@@ -243,14 +243,14 @@
     <string name="wrapped_total_artists_subtitle">unikalių kūrėjų</string>
     <string name="wrapped_total_songs_title">Jūs klausėtės</string>
     <string name="wrapped_total_songs_subtitle">unikalių dainų</string>
-    <string name="wrapped_intro_title">vivimusic</string>
+    <string name="wrapped_intro_title">MIMUSIC</string>
     <string name="wrapped_intro_subtitle">laikas pamatyti, ką jūs klausėtės</string>
     <string name="wrapped_intro_button">pirmyn!</string>
-    <string name="wrapped_end_thanks">Ačiū, kad klausotės muzikos su „vivimusic”!</string>
+    <string name="wrapped_end_thanks">Ačiū, kad klausotės muzikos su „MIMUSIC”!</string>
     <string name="wrapped_end_create_playlist">Sukurti savo Wrapped grojaraštį</string>
     <string name="wrapped_end_creating_playlist">Kuriama...</string>
     <string name="wrapped_end_playlist_saved">Grojaraštis išsaugotas</string>
-    <string name="wrapped_logo_content_description">„vivimusic” logotipas</string>
+    <string name="wrapped_logo_content_description">„MIMUSIC” logotipas</string>
     <string name="wrapped_year">2025</string>
     <string name="wrapped_ready_title">JŪSŲ WRAPPED YRA PARUOŠTAS!</string>
     <string name="wrapped_ready_subtitle">Metas pamatyti, kas jums patiko šiais metais.</string>

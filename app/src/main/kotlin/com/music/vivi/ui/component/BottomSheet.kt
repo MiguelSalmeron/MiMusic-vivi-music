@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.music.vivi.constants.NavigationBarAnimationSpec
+import com.music.vivi.ui.karaoke.tvFocusHighlightOnly
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.pow
@@ -133,7 +134,12 @@ fun BottomSheet(
                 Modifier
                     .graphicsLayer {
                         alpha = 1f - (state.progress * 4).coerceAtMost(1f)
-                    }.clickable(
+                    }
+                    .tvFocusHighlightOnly(
+                        shape = RoundedCornerShape(16.dp),
+                        focusScale = 1.015f,
+                    )
+                    .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = { if (isExpandable) state.expandSoft() },

@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Widget.vivimusic" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:colorBackground">#E6E1E5</item>
+    </style>
+</resources>

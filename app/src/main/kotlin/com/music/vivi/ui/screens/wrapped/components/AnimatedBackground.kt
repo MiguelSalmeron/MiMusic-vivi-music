@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -19,6 +20,8 @@ import kotlin.random.Random
 enum class ShapeType {
     Circle, Rect, Line
 }
+
+val LocalStaticBackground = compositionLocalOf { false }
 
 private data class AnimatedElement(
     val shapeType: ShapeType,
@@ -36,6 +39,9 @@ internal fun AnimatedBackground(
     elementCount: Int = 20,
     shapeTypes: List<ShapeType> = listOf(ShapeType.Circle)
 ) {
+    // Respect the system reduce-motion setting and static background preference: decorative particles are skipped entirely.
+    if (LocalReduceMotion.current || LocalStaticBackground.current || elementCount <= 0) return
+
     val random = remember { Random(System.currentTimeMillis()) }
     val elements = remember {
         List(elementCount) {

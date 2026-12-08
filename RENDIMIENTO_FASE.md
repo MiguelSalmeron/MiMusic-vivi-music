@@ -93,7 +93,17 @@ Datos crudos de los 20 arranques, en orden de ejecución: [startup-20261020.csv]
 
 ## B. Lint
 
-No iniciado. Causa del Fatal: declaración de androidx.work.impl.foreground.SystemForegroundService en manifiesto fusionado. El archivo que construye ForegroundInfo no es la declaración del servicio.
+En curso. Causa del Fatal: declaración de androidx.work.impl.foreground.SystemForegroundService en manifiesto fusionado. El archivo que construye ForegroundInfo no es la declaración del servicio.
+
+- Primera ejecución previa a editar B falló por Metaspace de compilación, límite global local de 512 MiB. Duró 6 min 24 s; no se presenta como lint válido.
+- Reintento modifica únicamente parámetro del comando: `-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=1024m`. No se edita configuración global ni del proyecto.
+- Lint previo nuevo completado: BUILD SUCCESSFUL en 9 min 45 s; 74 Error + 1 Fatal, 667 Warning, 6 Hint. XML y TXT copiados a /tmp/mimusic-plan-20261020/lint-before-B.* antes de editar fuentes.
+- Aplicadas correcciones en manifiesto, valores base, nuevo values-v29 y NewMenuComponents. No fue necesario editar los 39 usos.
+- Manifiesto fusionado de debug comprobado: SystemForegroundService foregroundServiceType=dataSync, exported=false. MusicService y ExoDownloadService conservan declaraciones originales.
+- Gate y APK final se ejecutan con heap 4 GiB y Metaspace 1 GiB solo en comando, sin cambios de gradle.properties.
+- Revisión de 39 cuerpos onClick de NewAction: ninguno necesita cuerpo composable. El recuento textual previo de 40 incluye definición de clase.
+- Al terminar A se guardaron 51.789.378 bytes de trazas y JSON del ejecutor en `/tmp/mimusic-plan-20261020/native-traces`. Se desinstalaron solo com.vivi.vivimusic.benchmark y com.music.vivi.baselineprofile. Comprobación posterior: solo com.vivi.vivimusic.debug.
+- APK habitual guardado para reversión en `/tmp/mimusic-plan-20261020/user-app-before-phase.apk`, 71.657.391 bytes. Todavía sin actualización final instalada.
 
 ## C. Batería
 

@@ -98,6 +98,8 @@ val EnableMusixmatchKey = booleanPreferencesKey("enableMusixmatch")
 val EnableYouLyPlusKey = booleanPreferencesKey("enableYouLyPlus")
 val EnablePaxsenixKey = booleanPreferencesKey("enablePaxsenix")
 val EnableUnisonKey = booleanPreferencesKey("enableUnison")
+val EnableNetEaseLyricsKey = booleanPreferencesKey("enableNetEaseLyrics")
+val EnableSpeedEditRetimingKey = booleanPreferencesKey("enableSpeedEditRetiming")
 val HideExplicitKey = booleanPreferencesKey("hideExplicit")
 val HideVideoSongsKey = booleanPreferencesKey("hideVideoSongs")
 val HideYoutubeShortsKey = booleanPreferencesKey("hideYoutubeShorts")
@@ -269,6 +271,7 @@ val LastAlbumSyncKey = longPreferencesKey("last_album_sync")
 val LastArtistSyncKey = longPreferencesKey("last_artist_sync")
 val LastPlaylistSyncKey = longPreferencesKey("last_playlist_sync")
 val LastFullSyncKey = longPreferencesKey("last_full_sync")
+val PlaylistTrackingStartDateKey = longPreferencesKey("playlist_tracking_start_date")
 
 // Sync cooldown in seconds (30 minutes)
 const val SYNC_COOLDOWN = 30 * 60L
@@ -284,7 +287,11 @@ val PreferredLyricsProviderKey = stringPreferencesKey("lyricsProvider")
 val LyricsProviderOrderKey = stringPreferencesKey("lyricsProviderOrder")
 val QueueEditLockKey = booleanPreferencesKey("queueEditLock")
 val ShowWrappedCardKey = booleanPreferencesKey("show_wrapped_card")
+// Kept for backup compatibility only, no longer read.
 val WrappedSeenKey = booleanPreferencesKey("wrapped_seen")
+val RecapAudioMutedKey = booleanPreferencesKey("recap_audio_muted")
+val RecapNotificationsEnabledKey = booleanPreferencesKey("recap_notifications_enabled")
+val RecapNotificationsOfferedKey = booleanPreferencesKey("recap_notifications_offered")
 val RandomizeHomeOrderKey = booleanPreferencesKey("randomizeHomeOrder")
 val AlbumCanvasEnabledKey = booleanPreferencesKey("albumCanvasEnabled")
 
@@ -507,6 +514,17 @@ val DeeplFormalityKey = stringPreferencesKey("deeplFormality")
 val LyricsGlowEffectKey = booleanPreferencesKey("lyricsGlowEffect")
 val AppleMusicLyricsBlurKey = booleanPreferencesKey("appleMusicLyricsBlur")
 val LyricsStandardBlurKey = booleanPreferencesKey("lyricsStandardBlur")
+
+enum class TvKaraokeMode {
+    AUTO,
+    ENABLED,
+    DISABLED,
+}
+
+val TvKaraokeModeKey = stringPreferencesKey("tvKaraokeMode")
+val AutoOpenTvKaraokeKey = booleanPreferencesKey("autoOpenTvKaraoke")
+val AutoTranslateLyricsKey = booleanPreferencesKey("autoTranslateLyrics")
+val AutoTranslateTargetLangKey = stringPreferencesKey("autoTranslateTargetLang")
 
 val LyricsAnimationStyleKey = stringPreferencesKey("lyricsAnimationStyle")
 enum class LyricsAnimationStyle {

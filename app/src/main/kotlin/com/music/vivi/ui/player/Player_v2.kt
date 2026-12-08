@@ -77,6 +77,7 @@ import com.music.vivi.vivimusic.getConnectedBluetoothDeviceName
 import com.music.vivi.ui.component.CastButton
 import com.music.vivi.BuildConfig
 import com.music.vivi.R
+import com.music.vivi.utils.isTv
 import com.music.vivi.utils.rememberPreference
 import kotlinx.coroutines.launch
 
@@ -93,6 +94,8 @@ fun PlayerV2(
 
     // starting landscape not support
     DisposableEffect(Unit) {
+        val isTv = context.isTv()
+        if (isTv) return@DisposableEffect onDispose { }
         val activity = (context as? android.app.Activity) ?: run {
             var ctx = context
             while (ctx is android.content.ContextWrapper) {

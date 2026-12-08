@@ -72,6 +72,7 @@ import com.music.vivi.db.entities.SpeedDialItem
 import com.music.vivi.db.entities.PlaylistEntity
 import com.music.vivi.db.entities.PlaylistSongMap
 import com.music.vivi.extensions.toMediaItem
+import com.music.vivi.extensions.withPlaylistOrigin
 import com.music.vivi.models.MediaMetadata
 import com.music.vivi.models.toMediaMetadata
 import com.music.vivi.playback.ExoDownloadService
@@ -435,9 +436,13 @@ fun YouTubePlaylistMenu(
                                                     .orEmpty()
                                             }
                                         }.let { songs ->
+                                            val cKey = "remote:${playlist.id}"
+                                            val pName = playlist.title
+                                            val pArt = playlist.thumbnail
                                             playerConnection.playNext(songs.map {
                                                 it.copy(thumbnail = it.thumbnail.resize(1200, 1200))
                                                     .toMediaItem()
+                                                    .withPlaylistOrigin(cKey, pName, pArt)
                                             })
                                         }
                                 }
@@ -468,7 +473,12 @@ fun YouTubePlaylistMenu(
                                                     .orEmpty()
                                             }
                                         }.let { songs ->
-                                            playerConnection.addToQueue(songs.map { it.toMediaItem() })
+                                            val cKey = "remote:${playlist.id}"
+                                            val pName = playlist.title
+                                            val pArt = playlist.thumbnail
+                                            playerConnection.addToQueue(songs.map {
+                                                it.toMediaItem().withPlaylistOrigin(cKey, pName, pArt)
+                                            })
                                         }
                                 }
                                 onDismiss()

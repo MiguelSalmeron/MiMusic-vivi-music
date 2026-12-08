@@ -147,6 +147,7 @@ import androidx.media3.common.Player.STATE_ENDED
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
+import com.music.vivi.playback.DownloadHealthStatus
 import androidx.navigation.NavController
 import androidx.palette.graphics.Palette
 import coil3.compose.AsyncImage
@@ -177,9 +178,13 @@ import com.music.vivi.constants.SliderStyleKey
 import com.music.vivi.constants.SquigglySliderKey
 import com.music.vivi.constants.SwipeLyricsKey
 import com.music.vivi.constants.ThumbnailCornerRadius
+import com.music.vivi.constants.TvKaraokeMode
+import com.music.vivi.constants.TvKaraokeModeKey
 import com.music.vivi.constants.UseNewPlayerDesignKey
 import com.music.vivi.constants.UsePlayerV2Key
 import com.music.vivi.constants.ShowAudioQualityBadgeKey
+import com.music.vivi.ui.karaoke.TvKaraokePlayerScreen
+import com.music.vivi.utils.isTv
 import com.music.vivi.db.entities.LyricsEntity
 import com.music.vivi.extensions.SwipeGesture
 import com.music.vivi.extensions.togglePlayPause
@@ -301,6 +306,11 @@ fun BottomSheetPlayer(
     val enableLyricsThumbnailPlayPause by rememberPreference(EnableLyricsThumbnailPlayPauseKey, false)
     val isKeepScreenOn by rememberPreference(KeepScreenOn, false)
     val keepScreenOn = isPlaying && isKeepScreenOn
+    val tvKaraokeMode by rememberEnumPreference(TvKaraokeModeKey, defaultValue = TvKaraokeMode.AUTO)
+    val isTvKaraokeActive = remember(tvKaraokeMode, context) {
+        tvKaraokeMode == TvKaraokeMode.ENABLED ||
+            (tvKaraokeMode == TvKaraokeMode.AUTO && context.isTv())
+    }
 
     DisposableEffect(playerBackground, state.isExpanded, useDarkTheme, keepScreenOn) {
         val window = (context as? android.app.Activity)?.window
@@ -734,7 +744,10 @@ fun BottomSheetPlayer(
         }
     }
 
-    val download by LocalDownloadUtil.current.getDownload(mediaMetadata?.id ?: "")
+    val downloadUtil = LocalDownloadUtil.current
+    val download by downloadUtil.getDownload(mediaMetadata?.id ?: "")
+        .collectAsStateWithLifecycle(initialValue = null)
+    val health by downloadUtil.getHealth(mediaMetadata?.id ?: "")
         .collectAsStateWithLifecycle(initialValue = null)
 
     val sleepTimerEnabled =
@@ -836,12 +849,20 @@ fun BottomSheetPlayer(
         state = state,
         modifier = modifier,
         background = {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(bottomSheetBackgroundColor)
-            ) {
-                when (playerBackground) {
+            if (isTvKaraokeActive) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(backgroundAlpha)
+                        .background(Color(0xFF0A080A))
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(bottomSheetBackgroundColor)
+                ) {
+                    when (playerBackground) {
                     PlayerBackgroundStyle.BLUR -> {
                         AnimatedContent(
                             targetState = mediaMetadata?.thumbnailUrl,
@@ -1311,6 +1332,7 @@ fun BottomSheetPlayer(
                     }
                 }
             }
+            }
         },
         onDismiss = {
             playerConnection.service.clearAutomix()
@@ -1325,7 +1347,13 @@ fun BottomSheetPlayer(
         },
     ) {
         val usePlayerV2 by rememberPreference(UsePlayerV2Key, false)
-        if (usePlayerV2) {
+        if (isTvKaraokeActive) {
+            TvKaraokePlayerScreen(
+                isExpanded = state.isExpanded,
+                onCollapse = state::collapseSoft,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (usePlayerV2) {
              PlayerV2(state, navController, modifier)
         } else {
             val controlsContent: @Composable ColumnScope.(MediaMetadata) -> Unit = { mediaMetadata ->
@@ -1589,31 +1617,35 @@ fun BottomSheetPlayer(
                                 FilledIconButton(
                                     onClick = {
                                         mediaMetadata?.let { meta ->
-                                            when (download?.state) {
-                                                Download.STATE_COMPLETED, Download.STATE_QUEUED, Download.STATE_DOWNLOADING -> {
-                                                    DownloadService.sendRemoveDownload(
-                                                        context,
-                                                        ExoDownloadService::class.java,
-                                                        meta.id,
-                                                        false,
-                                                    )
-                                                }
-                                                else -> {
-                                                    database.transaction {
-                                                        insert(meta)
+                                            if (download?.state == Download.STATE_COMPLETED && health?.status == DownloadHealthStatus.NEEDS_REPAIR) {
+                                                downloadUtil.repairSong(meta.id)
+                                            } else {
+                                                when (download?.state) {
+                                                    Download.STATE_COMPLETED, Download.STATE_QUEUED, Download.STATE_DOWNLOADING -> {
+                                                        DownloadService.sendRemoveDownload(
+                                                            context,
+                                                            ExoDownloadService::class.java,
+                                                            meta.id,
+                                                            false,
+                                                        )
                                                     }
-                                                    val downloadRequest =
-                                                        DownloadRequest
-                                                            .Builder(meta.id, meta.id.toUri())
-                                                            .setCustomCacheKey(meta.id)
-                                                            .setData(meta.title.toByteArray())
-                                                            .build()
-                                                    DownloadService.sendAddDownload(
-                                                        context,
-                                                        ExoDownloadService::class.java,
-                                                        downloadRequest,
-                                                        false,
-                                                    )
+                                                    else -> {
+                                                        database.transaction {
+                                                            insert(meta)
+                                                        }
+                                                        val downloadRequest =
+                                                            DownloadRequest
+                                                                .Builder(meta.id, meta.id.toUri())
+                                                                .setCustomCacheKey(meta.id)
+                                                                .setData(meta.title.toByteArray())
+                                                                .build()
+                                                        DownloadService.sendAddDownload(
+                                                            context,
+                                                            ExoDownloadService::class.java,
+                                                            downloadRequest,
+                                                            false,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1625,15 +1657,28 @@ fun BottomSheetPlayer(
                                     ),
                                     modifier = Modifier.size(42.dp),
                                 ) {
-                                    when (download?.state) {
-                                        Download.STATE_COMPLETED -> {
+                                    when {
+                                        download?.state == Download.STATE_COMPLETED && health?.status == DownloadHealthStatus.NEEDS_REPAIR -> {
                                             Icon(
-                                                painter = painterResource(R.drawable.offline),
-                                                contentDescription = null,
+                                                painter = painterResource(R.drawable.error),
+                                                contentDescription = stringResource(R.string.download_needs_repair),
+                                                tint = MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.size(24.dp)
                                             )
                                         }
-                                        Download.STATE_QUEUED, Download.STATE_DOWNLOADING -> {
+                                        download?.state == Download.STATE_COMPLETED && (health?.status == DownloadHealthStatus.WAITING_FOR_WIFI || health?.status == DownloadHealthStatus.REPAIRING) -> {
+                                            CircularWavyProgressIndicator(
+                                                modifier = Modifier.size(24.dp),
+                                            )
+                                        }
+                                        download?.state == Download.STATE_COMPLETED -> {
+                                            Icon(
+                                                painter = painterResource(R.drawable.offline),
+                                                contentDescription = stringResource(R.string.download_ready_offline),
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        download?.state == Download.STATE_QUEUED || download?.state == Download.STATE_DOWNLOADING -> {
                                             CircularWavyProgressIndicator(
                                                 modifier = Modifier.size(24.dp),
                                             )
@@ -1641,7 +1686,7 @@ fun BottomSheetPlayer(
                                         else -> {
                                             Icon(
                                                 painter = painterResource(R.drawable.download),
-                                                contentDescription = null,
+                                                contentDescription = stringResource(R.string.action_download),
                                                 modifier = Modifier.size(24.dp)
                                             )
                                         }
@@ -2729,8 +2774,12 @@ fun InlineLyricsView(
                     )
                     val lyricsHelper = entryPoint.lyricsHelper()
                     val fetchedLyricsWithProvider = lyricsHelper.getLyrics(mediaMetadata)
-                    database.query {
-                        upsert(LyricsEntity(mediaMetadata.id, fetchedLyricsWithProvider.lyrics, fetchedLyricsWithProvider.provider))
+                    if (fetchedLyricsWithProvider.lyrics != LyricsEntity.LYRICS_NOT_FOUND ||
+                        fetchedLyricsWithProvider.allProvidersAnswered
+                    ) {
+                        database.query {
+                            upsert(LyricsEntity(mediaMetadata.id, fetchedLyricsWithProvider.lyrics, fetchedLyricsWithProvider.provider))
+                        }
                     }
                 } catch (e: Exception) {
                     // Handle error

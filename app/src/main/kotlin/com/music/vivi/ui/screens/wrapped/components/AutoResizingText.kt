@@ -14,33 +14,64 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
+
+/** True when the system asks apps to reduce motion. */
+val LocalReduceMotion = androidx.compose.runtime.compositionLocalOf { false }
+
+/** BBH Bartle only covers Latin-1; anything else falls back to a heavy sans serif. */
+fun fontFamilyFor(text: String, preferred: FontFamily?): FontFamily? {
+    val latinOnly = text.all { char ->
+        char.code in 0x20..0x7E || char.code in 0xA0..0xFF
+    }
+    return if (latinOnly) preferred ?: FontFamily.SansSerif else FontFamily.SansSerif
+}
+
+fun textStyleFor(text: String, style: TextStyle): TextStyle =
+    if (fontFamilyFor(text, style.fontFamily) == style.fontFamily) {
+        style
+    } else {
+        style.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Black)
+    }
 
 @Composable
 fun AutoResizingText(
     text: String,
     modifier: Modifier = Modifier,
-    style: TextStyle
+    style: TextStyle,
+    maxLines: Int = 3,
+    minFontSize: TextUnit = 18.sp,
 ) {
-    var scaledTextStyle by remember { mutableStateOf(style) }
-    var readyToDraw by remember { mutableStateOf(false) }
+    var scaledTextStyle by remember(text, style) {
+        mutableStateOf(textStyleFor(text, style))
+    }
+    var readyToDraw by remember(text) { mutableStateOf(false) }
 
     Text(
         text = text,
         style = scaledTextStyle,
-        maxLines = 1,
-        softWrap = false,
+        maxLines = maxLines,
+        softWrap = true,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier.drawWithContent {
             if (readyToDraw) {
                 drawContent()
             }
         },
         onTextLayout = { textLayoutResult ->
-            if (textLayoutResult.didOverflowWidth) {
-                scaledTextStyle =
-                    scaledTextStyle.copy(fontSize = scaledTextStyle.fontSize * 0.9)
+            val overflowed = textLayoutResult.didOverflowWidth || textLayoutResult.didOverflowHeight
+            if (overflowed && scaledTextStyle.fontSize > minFontSize) {
+                val next = (scaledTextStyle.fontSize.value * 0.9f).sp
+                scaledTextStyle = scaledTextStyle.copy(
+                    fontSize = if (next < minFontSize) minFontSize else next,
+                )
             } else {
                 readyToDraw = true
             }
-        }
+        },
     )
 }

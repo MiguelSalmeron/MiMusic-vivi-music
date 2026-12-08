@@ -412,14 +412,14 @@
     <string name="wrapped_total_artists_subtitle">benzersiz sanatçılar</string>
     <string name="wrapped_total_songs_title">Şunları dinlediniz</string>
     <string name="wrapped_total_songs_subtitle">benzersiz şarkılar</string>
-    <string name="wrapped_intro_title">vivimusic</string>
+    <string name="wrapped_intro_title">MIMUSIC</string>
     <string name="wrapped_intro_subtitle">Dinlediklerinize göz atmanın zamanı geldi</string>
     <string name="wrapped_intro_button">hadi başlayalım!</string>
-    <string name="wrapped_end_thanks">vivimusic ile dinlediğiniz için teşekkürler!</string>
+    <string name="wrapped_end_thanks">MIMUSIC ile dinlediğiniz için teşekkürler!</string>
     <string name="wrapped_end_create_playlist">Özet Çalma Listeni Oluştur</string>
     <string name="wrapped_end_creating_playlist">Oluşturuluyor...</string>
     <string name="wrapped_end_playlist_saved">Çalma Listesi Kaydedildi</string>
-    <string name="wrapped_logo_content_description">vivimusic Logosu</string>
+    <string name="wrapped_logo_content_description">MIMUSIC Logosu</string>
     <string name="wrapped_year">2025</string>
     <string name="wrapped_ready_title">ÖZETİNİZ HAZIR!</string>
     <string name="wrapped_ready_subtitle">Bu yıl neleri sevdiğini görme zamanı.</string>

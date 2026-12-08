@@ -27,13 +27,16 @@ import com.music.vivi.db.entities.AlbumArtistMap
 import com.music.vivi.db.entities.AlbumEntity
 import com.music.vivi.db.entities.ArtworkEntity
 import com.music.vivi.db.entities.ArtistEntity
+import com.music.vivi.db.entities.DownloadHealthEntity
 import com.music.vivi.db.entities.Event
 import com.music.vivi.db.entities.FormatEntity
 import com.music.vivi.db.entities.LyricsEntity
 import com.music.vivi.db.entities.PlayCountEntity
 import com.music.vivi.db.entities.PlaylistEntity
+import com.music.vivi.db.entities.PlaylistOriginEntity
 import com.music.vivi.db.entities.PlaylistSongMap
 import com.music.vivi.db.entities.PlaylistSongMapPreview
+import com.music.vivi.db.entities.RecapRecordEntity
 import com.music.vivi.db.entities.RecognitionHistory
 import com.music.vivi.db.entities.RelatedSongMap
 import com.music.vivi.db.entities.SearchHistory
@@ -113,13 +116,16 @@ class MusicDatabase(
         RecognitionHistory::class,
         SpeedDialItem::class,
         ArtworkEntity::class,
+        RecapRecordEntity::class,
+        PlaylistOriginEntity::class,
+        DownloadHealthEntity::class,
     ],
     views = [
         SortedSongArtistMap::class,
         SortedSongAlbumMap::class,
         PlaylistSongMapPreview::class,
     ],
-    version = 36,
+    version = 40,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 2, to = 3),
@@ -156,6 +162,10 @@ class MusicDatabase(
         AutoMigration(from = 33, to = 34),
         AutoMigration(from = 34, to = 35),
         AutoMigration(from = 35, to = 36),
+        AutoMigration(from = 36, to = 37),
+        AutoMigration(from = 37, to = 38),
+        AutoMigration(from = 38, to = 39),
+        AutoMigration(from = 39, to = 40),
     ],
 )
 @TypeConverters(Converters::class)

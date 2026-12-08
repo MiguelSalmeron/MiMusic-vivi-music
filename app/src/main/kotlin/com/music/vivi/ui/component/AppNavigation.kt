@@ -21,7 +21,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import com.music.vivi.ui.karaoke.tvFocusHighlightOnly
+import com.music.vivi.utils.isTv
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -60,6 +64,8 @@ fun AppNavigationRail(
     val containerColor = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceContainer
     val haptics = LocalHapticFeedback.current
     val viewConfiguration = LocalViewConfiguration.current
+    val context = LocalContext.current
+    val isTvDevice = remember(context) { context.isTv() }
     
     NavigationRail(
         modifier = modifier,
@@ -106,12 +112,13 @@ fun AppNavigationRail(
             
             NavigationRailItem(
                 selected = isSelected,
-                onClick = { 
-                    if (!isSearchItem) {
+                onClick = {
+                    if (!isSearchItem || isTvDevice) {
                         onItemClick(screen, isSelected)
                     }
-                    // For search item, click is handled via InteractionSource
+                    // On touch phones, search click/long-press is handled via InteractionSource
                 },
+                modifier = Modifier.tvFocusHighlightOnly(shape = RoundedCornerShape(14.dp), focusScale = 1.05f),
                 interactionSource = interactionSource,
                 icon = {
                     Icon(
@@ -154,6 +161,8 @@ fun AppNavigationBar(
         val contentColor = if (pureBlack) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
         val haptics = LocalHapticFeedback.current
         val viewConfiguration = LocalViewConfiguration.current
+        val context = LocalContext.current
+        val isTvDevice = remember(context) { context.isTv() }
         
         NavigationBar(
             modifier = modifier,
@@ -199,12 +208,13 @@ fun AppNavigationBar(
                 
                 NavigationBarItem(
                     selected = isSelected,
-                    onClick = { 
-                        if (!isSearchItem) {
+                    onClick = {
+                        if (!isSearchItem || isTvDevice) {
                             onItemClick(screen, isSelected)
                         }
-                        // For search item, click is handled via InteractionSource
+                        // On touch phones, search click/long-press is handled via InteractionSource
                     },
+                    modifier = Modifier.tvFocusHighlightOnly(shape = RoundedCornerShape(14.dp), focusScale = 1.05f),
                     interactionSource = interactionSource,
                     icon = {
                         Icon(

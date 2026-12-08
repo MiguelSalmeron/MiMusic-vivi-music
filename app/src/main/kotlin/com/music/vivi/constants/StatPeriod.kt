@@ -8,6 +8,9 @@ package com.music.vivi.constants
 import com.music.vivi.ui.screens.OptionStats
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.time.temporal.TemporalAdjusters
+import java.time.temporal.WeekFields
+import java.util.Locale
 
 enum class StatPeriod {
     WEEK_1,
@@ -62,35 +65,35 @@ enum class StatPeriod {
 fun statToPeriod(
     selection: OptionStats,
     test: Int,
+    locale: Locale = Locale.getDefault(),
+    now: LocalDateTime = LocalDateTime.now(),
 ): Long =
     when (selection) {
         OptionStats.WEEKS -> {
-            LocalDateTime
-                .now()
-                .minusWeeks(test.toLong())
-                .minusDays(1)
+            val firstDay = WeekFields.of(locale).firstDayOfWeek
+            val currentWeekStart = now.toLocalDate().with(TemporalAdjusters.previousOrSame(firstDay))
+            val targetWeekStart = currentWeekStart.minusWeeks(test.toLong())
+            targetWeekStart.atStartOfDay()
                 .toInstant(ZoneOffset.UTC)
                 .toEpochMilli()
         }
 
         OptionStats.MONTHS -> {
-            LocalDateTime
-                .now()
+            now.toLocalDate()
                 .withDayOfMonth(1)
                 .minusMonths(test.toLong())
+                .atStartOfDay()
                 .toInstant(ZoneOffset.UTC)
                 .toEpochMilli()
         }
 
         OptionStats.YEARS -> {
-            LocalDateTime
-                .now()
-                .withDayOfMonth(1)
-                .withMonth(1)
+            now.toLocalDate()
+                .withDayOfYear(1)
                 .minusYears(test.toLong())
-                .toInstant(
-                    ZoneOffset.UTC,
-                ).toEpochMilli()
+                .atStartOfDay()
+                .toInstant(ZoneOffset.UTC)
+                .toEpochMilli()
         }
 
         OptionStats.CONTINUOUS -> {

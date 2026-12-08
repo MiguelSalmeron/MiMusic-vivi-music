@@ -88,6 +88,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -177,6 +178,9 @@ import com.music.vivi.constants.SelectedThemeColorKey
 import com.music.vivi.constants.SlimNavBarHeight
 import com.music.vivi.constants.SlimNavBarKey
 import com.music.vivi.constants.FloatingNavBarKey
+import com.music.vivi.constants.AutoOpenTvKaraokeKey
+import com.music.vivi.constants.TvKaraokeMode
+import com.music.vivi.constants.TvKaraokeModeKey
 import com.music.vivi.constants.UseNewMiniPlayerDesignKey
 import com.music.vivi.constants.UseAppleMiniPlayerKey
 import com.music.vivi.db.MusicDatabase
@@ -217,6 +221,7 @@ import com.music.vivi.utils.get
 import com.music.vivi.utils.rememberEnumPreference
 import com.music.vivi.utils.rememberPreference
 import com.music.vivi.utils.reportException
+import com.music.vivi.utils.isTv
 import com.music.vivi.utils.setAppLocale
 import com.music.vivi.viewmodels.HomeViewModel
 import com.valentinilk.shimmer.LocalShimmerTheme
@@ -467,6 +472,7 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(enableHighRefreshRate) {
+            if (this@MainActivity.isTv()) return@LaunchedEffect
             val window = this@MainActivity.window
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val layoutParams = window.attributes
@@ -790,6 +796,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val tvKaraokeMode by rememberEnumPreference(TvKaraokeModeKey, defaultValue = TvKaraokeMode.AUTO)
+                val autoOpenTvKaraoke by rememberPreference(AutoOpenTvKaraokeKey, defaultValue = true)
+                val shouldAutoExpandKaraoke by rememberUpdatedState(
+                    (tvKaraokeMode == TvKaraokeMode.ENABLED ||
+                        (tvKaraokeMode == TvKaraokeMode.AUTO && this@MainActivity.isTv())) &&
+                        autoOpenTvKaraoke
+                )
+
                 DisposableEffect(playerConnection, playerBottomSheetState) {
                     val player = playerConnection?.player ?: return@DisposableEffect onDispose { }
                     val listener = object : Player.Listener {
@@ -798,10 +812,13 @@ class MainActivity : ComponentActivity() {
                             reason: Int,
                         ) {
                             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
-                                mediaItem != null &&
-                                playerBottomSheetState.isDismissed
+                                mediaItem != null
                             ) {
-                                playerBottomSheetState.collapseSoft()
+                                if (shouldAutoExpandKaraoke) {
+                                    playerBottomSheetState.expandSoft()
+                                } else if (playerBottomSheetState.isDismissed) {
+                                    playerBottomSheetState.collapseSoft()
+                                }
                             }
                         }
                     }
@@ -1360,6 +1377,16 @@ class MainActivity : ComponentActivity() {
         intent.data = null
         intent.removeExtra(Intent.EXTRA_TEXT)
         val coroutineScope = lifecycle.coroutineScope
+
+        if (uri.scheme == "vivimusic" && uri.host == "wrapped") {
+            val periodKey = uri.pathSegments.firstOrNull()
+            if (periodKey != null) {
+                navController.navigate("wrapped/$periodKey")
+            } else {
+                navController.navigate("wrapped")
+            }
+            return
+        }
 
         if (uri.scheme == "vivimusic" && uri.host == "album") {
             val albumId = uri.pathSegments.firstOrNull()

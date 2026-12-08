@@ -7,6 +7,7 @@ package com.music.vivi.ui.menu
 
 import android.content.Intent
 import android.content.res.Configuration
+import com.music.vivi.db.entities.PlaylistEntity
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -66,6 +67,7 @@ import com.music.vivi.db.entities.SpeedDialItem
 import com.music.vivi.db.entities.PlaylistSong
 import com.music.vivi.db.entities.Song
 import com.music.vivi.extensions.toMediaItem
+import com.music.vivi.extensions.withPlaylistOrigin
 import com.music.vivi.playback.ExoDownloadService
 import com.music.vivi.playback.queues.ListQueue
 import com.music.vivi.playback.queues.YouTubeQueue
@@ -302,6 +304,11 @@ fun PlaylistMenu(
     val configuration = LocalConfiguration.current
     val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
+    val isSynth = playlist.playlist.id == PlaylistEntity.LIKED_PLAYLIST_ID || playlist.playlist.id == PlaylistEntity.DOWNLOADED_PLAYLIST_ID
+    val cKey = if (isSynth) null else if (playlist.playlist.browseId != null) "remote:${playlist.playlist.browseId}" else "local:${playlist.playlist.id}"
+    val pName = if (isSynth) null else playlist.playlist.name
+    val pArt = if (isSynth) null else playlist.playlist.thumbnailUrl ?: songs.firstOrNull()?.song?.thumbnailUrl
+
     LazyColumn(
         contentPadding = PaddingValues(
             start = 0.dp,
@@ -327,10 +334,14 @@ fun PlaylistMenu(
                             onClick = {
                                 onDismiss()
                                 if (songs.isNotEmpty()) {
+                                    val isSynth = playlist.playlist.id == PlaylistEntity.LIKED_PLAYLIST_ID || playlist.playlist.id == PlaylistEntity.DOWNLOADED_PLAYLIST_ID
+                                    val cKey = if (isSynth) null else if (playlist.playlist.browseId != null) "remote:${playlist.playlist.browseId}" else "local:${playlist.playlist.id}"
+                                    val pName = if (isSynth) null else playlist.playlist.name
+                                    val pArt = if (isSynth) null else playlist.playlist.thumbnailUrl ?: songs.firstOrNull()?.song?.thumbnailUrl
                                     playerConnection.playQueue(
                                         ListQueue(
                                             title = playlist.playlist.name,
-                                            items = songs.map(Song::toMediaItem)
+                                            items = songs.map { it.toMediaItem().withPlaylistOrigin(cKey, pName, pArt) }
                                         )
                                     )
                                 }
@@ -349,10 +360,14 @@ fun PlaylistMenu(
                             onClick = {
                                 onDismiss()
                                 if (songs.isNotEmpty()) {
+                                    val isSynth = playlist.playlist.id == PlaylistEntity.LIKED_PLAYLIST_ID || playlist.playlist.id == PlaylistEntity.DOWNLOADED_PLAYLIST_ID
+                                    val cKey = if (isSynth) null else if (playlist.playlist.browseId != null) "remote:${playlist.playlist.browseId}" else "local:${playlist.playlist.id}"
+                                    val pName = if (isSynth) null else playlist.playlist.name
+                                    val pArt = if (isSynth) null else playlist.playlist.thumbnailUrl ?: songs.firstOrNull()?.song?.thumbnailUrl
                                     playerConnection.playQueue(
                                         ListQueue(
                                             title = playlist.playlist.name,
-                                            items = songs.shuffled().map(Song::toMediaItem)
+                                            items = songs.shuffled().map { it.toMediaItem().withPlaylistOrigin(cKey, pName, pArt) }
                                         )
                                     )
                                 }
@@ -430,7 +445,7 @@ fun PlaylistMenu(
                                 },
                                 onClick = {
                                     coroutineScope.launch {
-                                        playerConnection.playNext(songs.map { it.toMediaItem() })
+                                        playerConnection.playNext(songs.map { it.toMediaItem().withPlaylistOrigin(cKey, pName, pArt) })
                                     }
                                     onDismiss()
                                 }
@@ -450,7 +465,7 @@ fun PlaylistMenu(
                                 },
                                 onClick = {
                                     onDismiss()
-                                    playerConnection.addToQueue(songs.map { it.toMediaItem() })
+                                    playerConnection.addToQueue(songs.map { it.toMediaItem().withPlaylistOrigin(cKey, pName, pArt) })
                                 }
                             )
                         )

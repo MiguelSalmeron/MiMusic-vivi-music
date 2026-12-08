@@ -300,14 +300,14 @@
     <string name="wrapped_total_artists_subtitle">artisti diversi</string>
     <string name="wrapped_total_songs_title">Hai ascoltato</string>
     <string name="wrapped_total_songs_subtitle">canzoni diverse</string>
-    <string name="wrapped_intro_title">vivimusic</string>
+    <string name="wrapped_intro_title">MIMUSIC</string>
     <string name="wrapped_intro_subtitle">è l\'ora di vedere cosa hai ascoltato</string>
     <string name="wrapped_intro_button">cominciamo!</string>
-    <string name="wrapped_end_thanks">Grazie per aver ascoltato con vivimusic!</string>
+    <string name="wrapped_end_thanks">Grazie per aver ascoltato con MIMUSIC!</string>
     <string name="wrapped_end_create_playlist">Crea la tua playlist del Wrapped</string>
     <string name="wrapped_end_creating_playlist">Creazione...</string>
     <string name="wrapped_end_playlist_saved">Playlist Salvata</string>
-    <string name="wrapped_logo_content_description">Logo di vivimusic</string>
+    <string name="wrapped_logo_content_description">Logo di MIMUSIC</string>
     <string name="wrapped_year">2025</string>
     <string name="wrapped_ready_title">IL TUO WRAPPED È PRONTO!</string>
     <string name="wrapped_ready_subtitle">È l\'ora di vedere cosa hai amato quest\'anno.</string>

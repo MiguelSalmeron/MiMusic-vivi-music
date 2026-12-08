@@ -297,14 +297,14 @@
     <string name="wrapped_total_artists_subtitle">artistes únics</string>
     <string name="wrapped_total_songs_title">Has escoltat</string>
     <string name="wrapped_total_songs_subtitle">cançons diferents</string>
-    <string name="wrapped_intro_title">vivimusic</string>
+    <string name="wrapped_intro_title">MIMUSIC</string>
     <string name="wrapped_intro_subtitle">És hora de veure què has estat escoltant</string>
     <string name="wrapped_intro_button">anem!</string>
-    <string name="wrapped_end_thanks">Gràcies per escoltar amb vivimusic!</string>
+    <string name="wrapped_end_thanks">Gràcies per escoltar amb MIMUSIC!</string>
     <string name="wrapped_end_create_playlist">Crea la llista del teu Recopilatori</string>
     <string name="wrapped_end_creating_playlist">Generant…</string>
     <string name="wrapped_end_playlist_saved">Llista Desada</string>
-    <string name="wrapped_logo_content_description">Logo de vivimusic</string>
+    <string name="wrapped_logo_content_description">Logo de MIMUSIC</string>
     <string name="wrapped_year">2025</string>
     <string name="wrapped_ready_title">EL TEU RECOPILATORI ESTÀ PREPARAT!</string>
     <string name="wrapped_ready_subtitle">És hora de veure què t\'ha encantat enguany.</string>

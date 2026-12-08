@@ -58,6 +58,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.navigation.NavController
 import com.music.vivi.LocalPlayerAwareWindowInsets
+import com.music.vivi.constants.RecapNotificationsEnabledKey
+import com.music.vivi.ui.screens.wrapped.RecapNotifications
+import kotlinx.coroutines.flow.first
 import com.music.vivi.R
 import com.music.vivi.constants.AppLanguageKey
 import com.music.vivi.constants.ContentCountryKey
@@ -71,7 +74,9 @@ import com.music.vivi.constants.EnableMusixmatchKey
 import com.music.vivi.constants.EnableKugouKey
 import com.music.vivi.constants.EnableLrcLibKey
 import com.music.vivi.constants.EnableYouLyPlusKey
+import com.music.vivi.constants.EnableNetEaseLyricsKey
 import com.music.vivi.constants.EnablePaxsenixKey
+import com.music.vivi.constants.EnableSpeedEditRetimingKey
 import com.music.vivi.constants.EnableUnisonKey
 import com.music.vivi.constants.HideExplicitKey
 import com.music.vivi.constants.HideVideoSongsKey
@@ -152,6 +157,8 @@ fun ContentSettings(
     val (enableYouLyPlus, onEnableYouLyPlusChange) = rememberPreference(key = EnableYouLyPlusKey, defaultValue = true)
     val (enablePaxsenix, onEnablePaxsenixChange) = rememberPreference(key = EnablePaxsenixKey, defaultValue = true)
     val (enableUnison, onEnableUnisonChange) = rememberPreference(key = EnableUnisonKey, defaultValue = true)
+    val (enableNetEase, onEnableNetEaseChange) = rememberPreference(key = EnableNetEaseLyricsKey, defaultValue = true)
+    val (enableSpeedRetiming, onEnableSpeedRetimingChange) = rememberPreference(key = EnableSpeedEditRetimingKey, defaultValue = true)
     val (lyricsProviderOrder, onLyricsProviderOrderChange) = rememberPreference(
         key = LyricsProviderOrderKey,
         defaultValue = "",
@@ -159,6 +166,16 @@ fun ContentSettings(
     val (lengthTop, onLengthTopChange) = rememberPreference(key = TopSize, defaultValue = "50")
     val (quickPicks, onQuickPicksChange) = rememberEnumPreference(key = QuickPicksKey, defaultValue = QuickPicks.QUICK_PICKS)
     val (showWrappedCard, onShowWrappedCardChange) = rememberPreference(key = ShowWrappedCardKey, defaultValue = false)
+    val (recapNotificationsEnabled, onRecapNotificationsEnabledChange) =
+        rememberPreference(key = RecapNotificationsEnabledKey, defaultValue = false)
+    val database = com.music.vivi.LocalDatabase.current
+    var recapNotificationsEligible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        recapNotificationsEligible = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            database.firstEvent().first()?.event?.timestamp
+                ?.isBefore(java.time.LocalDateTime.now().minusDays(14)) == true
+        }
+    }
     val (randomizeHomeOrder, onRandomizeHomeOrderChange) = rememberPreference(
         RandomizeHomeOrderKey,
         defaultValue = true
@@ -1111,6 +1128,52 @@ fun ContentSettings(
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.lyrics),
+                    title = { Text("NetEase Cloud Music (YRC)") },
+                    description = { Text("Letras sílaba por sílaba con traducciones y lanzamientos alternos") },
+                    trailingContent = {
+                        Switch(
+                            checked = enableNetEase,
+                            onCheckedChange = onEnableNetEaseChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (enableNetEase) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onEnableNetEaseChange(!enableNetEase) },
+                    isExpressive = true,
+                    descriptionBelow = true
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text("Re-sincronización Slowed / Nightcore") },
+                    description = { Text("Adapta automáticamente los tiempos de letras originales a versiones Slowed o Sped Up") },
+                    trailingContent = {
+                        Switch(
+                            checked = enableSpeedRetiming,
+                            onCheckedChange = onEnableSpeedRetimingChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (enableSpeedRetiming) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onEnableSpeedRetimingChange(!enableSpeedRetiming) },
+                    isExpressive = true,
+                    descriptionBelow = true
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
                     title = { Text(stringResource(R.string.lyrics_provider_priority)) },
                     description = { Text(stringResource(R.string.lyrics_provider_priority_desc)) },
                     onClick = { showProviderPriorityDialog = true },
@@ -1125,33 +1188,91 @@ fun ContentSettings(
                 )
             )
         )
-//        Spacer(modifier = Modifier.height(27.dp))
-//
-//        Material3SettingsGroup(
-//            title = "Wrapped",
-//            items = listOf(
-//                Material3SettingsItem(
-//                    icon = painterResource(R.drawable.trending_up),
-//                    title = { Text(stringResource(R.string.show_wrapped_card)) },
-//                    trailingContent = {
-//                        Switch(
-//                            checked = showWrappedCard,
-//                            onCheckedChange = onShowWrappedCardChange,
-//                            thumbContent = {
-//                                Icon(
-//                                    painter = painterResource(
-//                                        id = if (showWrappedCard) R.drawable.check else R.drawable.close
-//                                    ),
-//                                    contentDescription = null,
-//                                    modifier = Modifier.size(SwitchDefaults.IconSize)
-//                                )
-//                            }
-//                        )
-//                    },
-//                    onClick = { onShowWrappedCardChange(!showWrappedCard) }
-//                )
-//            )
-//        )
+        Spacer(modifier = Modifier.height(27.dp))
+
+        Material3SettingsGroup(
+            title = stringResource(R.string.recap_settings_group),
+            items = listOf(
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.trending_up),
+                    title = { Text(stringResource(R.string.recap_card_setting_title)) },
+                    description = { Text(stringResource(R.string.recap_card_setting_desc)) },
+                    trailingContent = {
+                        Switch(
+                            checked = showWrappedCard,
+                            onCheckedChange = onShowWrappedCardChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (showWrappedCard) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onShowWrappedCardChange(!showWrappedCard) },
+                    isExpressive = true,
+                    descriptionBelow = true
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.notification),
+                    title = { Text(stringResource(R.string.recap_notifications_switch)) },
+                    description = {
+                        Text(
+                            stringResource(
+                                if (recapNotificationsEligible) {
+                                    R.string.recap_notifications_switch_desc
+                                } else {
+                                    R.string.recap_notifications_available_later
+                                }
+                            )
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = recapNotificationsEnabled && recapNotificationsEligible,
+                            enabled = recapNotificationsEligible,
+                            onCheckedChange = { enabled ->
+                                onRecapNotificationsEnabledChange(enabled)
+                                if (enabled) {
+                                    RecapNotifications.schedule(context)
+                                } else {
+                                    RecapNotifications.cancel(context)
+                                }
+                            },
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (recapNotificationsEnabled && recapNotificationsEligible) {
+                                            R.drawable.check
+                                        } else {
+                                            R.drawable.close
+                                        }
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = {
+                        if (recapNotificationsEligible) {
+                            val enabled = !recapNotificationsEnabled
+                            onRecapNotificationsEnabledChange(enabled)
+                            if (enabled) {
+                                RecapNotifications.schedule(context)
+                            } else {
+                                RecapNotifications.cancel(context)
+                            }
+                        }
+                    },
+                    isExpressive = true,
+                    descriptionBelow = true
+                )
+            )
+        )
 
         Spacer(modifier = Modifier.height(27.dp))
 

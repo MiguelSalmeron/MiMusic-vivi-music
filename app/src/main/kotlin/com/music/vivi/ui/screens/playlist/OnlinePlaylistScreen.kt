@@ -282,7 +282,8 @@ fun OnlinePlaylistScreen(
                                                     playlistTitle = playlist.title,
                                                     initialSongs = filteredSongs.map { it.second },
                                                     initialContinuation = viewModel.continuation,
-                                                    startIndex = index
+                                                    startIndex = index,
+                                                    playlistThumbnailUrl = playlist.thumbnail,
                                                 )
                                             )
                                         }
@@ -768,7 +769,8 @@ private fun OnlinePlaylistHeader(
                                         playlistId = playlist.id,
                                         playlistTitle = playlist.title,
                                         initialSongs = songs,
-                                        initialContinuation = continuation
+                                        initialContinuation = continuation,
+                                        playlistThumbnailUrl = playlist.thumbnail,
                                     )
                                 )
                             }
@@ -808,7 +810,8 @@ private fun OnlinePlaylistHeader(
                                     playlistId = playlist.id,
                                     playlistTitle = playlist.title,
                                     initialSongs = songs.shuffled(),
-                                    initialContinuation = continuation
+                                    initialContinuation = continuation,
+                                    playlistThumbnailUrl = playlist.thumbnail,
                                 )
                             )
                         }

@@ -28,11 +28,13 @@ import com.music.vivi.artwork.ArtworkWorkScheduler
 import com.music.vivi.artwork.OfflineArtworkStringMapper
 import com.music.vivi.artwork.OfflineArtworkUriMapper
 import com.music.innertube.YouTube
+import com.music.vivi.repositories.PlaylistMembershipRepository
 import com.music.innertube.models.IpVersion
 import com.music.innertube.models.YouTubeLocale
 import com.music.kugou.KuGou
 import com.music.lastfm.LastFM
 import com.music.vivi.constants.*
+import com.music.vivi.ui.screens.wrapped.RecapNotifications
 import com.music.vivi.vivimusic.release.NewReleaseCheckWorker
 import com.music.vivi.di.ApplicationScope
 import com.music.vivi.extensions.toEnum
@@ -76,6 +78,9 @@ class App : Application(), SingletonImageLoader.Factory {
 
     @Inject
     lateinit var artworkRepository: ArtworkRepository
+
+    @Inject
+    lateinit var playlistMembershipRepository: PlaylistMembershipRepository
 
     override fun onCreate() {
         super.onCreate()
@@ -129,6 +134,14 @@ class App : Application(), SingletonImageLoader.Factory {
 
     private suspend fun initializeSettings() {
         val settings = dataStore.data.first()
+        if (settings[PlaylistTrackingStartDateKey] == null) {
+            dataStore.edit {
+                // Same wall-clock-as-UTC convention used by event timestamps and period ranges.
+                it[PlaylistTrackingStartDateKey] = java.time.LocalDateTime.now()
+                    .toInstant(java.time.ZoneOffset.UTC)
+                    .toEpochMilli()
+            }
+        }
         val locale = Locale.getDefault()
         val languageTag = locale.language
 
@@ -191,6 +204,9 @@ class App : Application(), SingletonImageLoader.Factory {
         }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(channel)
+
+        // Weekly recap channel, opt-in and silent until the user enables it.
+        RecapNotifications.ensureChannel(this@App)
     }
 
     private fun observeSettingsChanges() {
@@ -224,6 +240,7 @@ class App : Application(), SingletonImageLoader.Factory {
                 .collect { cookie ->
                     try {
                         YouTube.cookie = cookie
+                        playlistMembershipRepository.onAccountChanged(cookie)
                     } catch (e: Exception) {
                         Timber.e(e, "Could not parse cookie. Clearing existing cookie.")
                         forgetAccount(this@App)

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +41,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -138,6 +141,7 @@ import com.music.vivi.db.entities.PlaylistSongMap
 import com.music.vivi.extensions.move
 import com.music.vivi.extensions.toMediaItem
 import com.music.vivi.models.toMediaMetadata
+import com.music.vivi.playback.DownloadHealthStatus
 import com.music.vivi.playback.ExoDownloadService
 import com.music.vivi.playback.queues.ListQueue
 import com.music.vivi.ui.component.ActionPromptDialog
@@ -165,6 +169,7 @@ import com.music.vivi.utils.reportException
 import com.music.vivi.viewmodels.LocalPlaylistViewModel
 import com.yalantis.ucrop.UCrop
 import io.ktor.client.plugins.ClientRequestException
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -277,11 +282,16 @@ fun LocalPlaylistScreen(
             addAll(songs)
         }
         if (songs.isEmpty()) return@LaunchedEffect
-        downloadUtil.downloads.collect { downloads ->
+        downloadUtil.checkHealthBatch(songs.map { it.song.id })
+        combine(downloadUtil.downloads, downloadUtil.healthStates) { downloads, health -> downloads to health }
+            .collect { (downloads, health) ->
             downloadState =
-                if (songs.all { downloads[it.song.id]?.state == Download.STATE_COMPLETED }) {
+                if (songs.all { health[it.song.id]?.status == DownloadHealthStatus.READY_OFFLINE }) {
                     Download.STATE_COMPLETED
-                } else if (songs.all {
+                } else if (songs.any {
+                        downloads[it.song.id]?.state == Download.STATE_QUEUED ||
+                            downloads[it.song.id]?.state == Download.STATE_DOWNLOADING
+                    } && songs.all {
                         downloads[it.song.id]?.state == Download.STATE_QUEUED ||
                                 downloads[it.song.id]?.state == Download.STATE_DOWNLOADING ||
                                 downloads[it.song.id]?.state == Download.STATE_COMPLETED
@@ -883,6 +893,13 @@ fun LocalPlaylistHeader(
     var downloadState by remember {
         mutableIntStateOf(Download.STATE_STOPPED)
     }
+    val healthStates by downloadUtil.healthStates.collectAsStateWithLifecycle()
+    val songsNeedingRepair = remember(songs, healthStates) {
+        songs.filter { playlistSong ->
+            val status = healthStates[playlistSong.song.id]?.status
+            status == DownloadHealthStatus.NEEDS_REPAIR || status == DownloadHealthStatus.WAITING_FOR_WIFI
+        }
+    }
 
     val liked = playlist.playlist.bookmarkedAt != null
     val editable: Boolean = playlist.playlist.isEditable
@@ -1421,6 +1438,68 @@ fun LocalPlaylistHeader(
                 runs = null,
                 collapsedMaxLines = 3
             )
+        }
+
+        if (songsNeedingRepair.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.error),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = pluralStringResource(
+                                R.plurals.download_n_need_repair,
+                                songsNeedingRepair.size,
+                                songsNeedingRepair.size
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Text(
+                            text = stringResource(R.string.download_needs_repair),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            songsNeedingRepair.forEach { item ->
+                                downloadUtil.repairSong(item.song.id)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.download_repair_now),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
         }
     }
 }
