@@ -66,7 +66,6 @@
 ## 4. Kotlin Reflection
 ##──────────────────────────────────────────────────────────────────────────────
 -keep class kotlin.Metadata { *; }
--keep class kotlin.reflect.** { *; }
 -dontwarn kotlin.reflect.**
 
 ##──────────────────────────────────────────────────────────────────────────────
@@ -109,21 +108,24 @@
 -dontwarn java.beans.PropertyDescriptor
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 9. Kuromoji (Japanese tokenizer)
-##──────────────────────────────────────────────────────────────────────────────
--keep class com.atilika.kuromoji.** { *; }
-
-##──────────────────────────────────────────────────────────────────────────────
-## 10. Queue / Playback Persistence
+## 10. Queue / Playback Persistence (Java ObjectOutputStream / ObjectInputStream)
 ##──────────────────────────────────────────────────────────────────────────────
 -keep class com.music.vivi.models.PersistQueue { *; }
 -keep class com.music.vivi.models.PersistPlayerState { *; }
 -keep class com.music.vivi.models.QueueData { *; }
+-keep class com.music.vivi.models.QueueData$* { *; }
 -keep class com.music.vivi.models.QueueType { *; }
+-keep class com.music.vivi.models.QueueType$* { *; }
+-keep class com.music.vivi.models.MediaMetadata { *; }
+-keep class com.music.vivi.models.MediaMetadata$* { *; }
 -keep class com.music.vivi.playback.queues.** { *; }
 -keepclassmembers class * implements java.io.Serializable {
+    static final long serialVersionUID;
+    private static final java.io.ObjectStreamField[] serialPersistentFields;
     private void writeObject(java.io.ObjectOutputStream);
     private void readObject(java.io.ObjectInputStream);
+    java.lang.Object writeReplace();
+    java.lang.Object readResolve();
 }
 
 ##──────────────────────────────────────────────────────────────────────────────
@@ -150,17 +152,13 @@
 }
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 14. Ktor
+## 14. Ktor (consumer proguard rules in ktor-utils/serialization handle AtomicFU & engines)
 ##──────────────────────────────────────────────────────────────────────────────
--keep class io.ktor.** { *; }
--keepclassmembers class io.ktor.** { *; }
 -dontwarn io.ktor.**
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 15. Shazam Models
+## 15. Shazam Models (kotlinx.serialization only; allow shrinking unused members)
 ##──────────────────────────────────────────────────────────────────────────────
--keep class com.music.shazamkit.models.** { *; }
--keepclassmembers class com.music.shazamkit.models.** { *; }
 -keepclassmembers class com.music.shazamkit.models.** {
     *** Companion;
 }
@@ -169,10 +167,8 @@
 }
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 16. Listen Together
+## 16. Listen Together (kotlinx.serialization only; allow shrinking unused members)
 ##──────────────────────────────────────────────────────────────────────────────
--keep class com.music.vivi.listentogether.** { *; }
--keepclassmembers class com.music.vivi.listentogether.** { *; }
 -keepclassmembers class com.music.vivi.listentogether.** {
     *** Companion;
 }
@@ -181,27 +177,19 @@
 }
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 17. Haze (blur library) — was MISSING
+## 17. Haze (Kotlin/Compose library; no blanket keep needed)
 ##──────────────────────────────────────────────────────────────────────────────
--keep class dev.chrisbanes.haze.** { *; }
--keepclassmembers class dev.chrisbanes.haze.** { *; }
 -dontwarn dev.chrisbanes.haze.**
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 18. Coil 3 — was MISSING
+## 18. Coil 3 (consumer rules bundled; allow shrinking unused fetchers/decoders)
 ##──────────────────────────────────────────────────────────────────────────────
--keep class io.coil3.** { *; }
--keepclassmembers class io.coil3.** { *; }
 -dontwarn io.coil3.**
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 19. Media3 / ExoPlayer — was MISSING
+## 19. Media3 / ExoPlayer (consumer AAR proguard rules preserved; allow shrinking)
 ##──────────────────────────────────────────────────────────────────────────────
--keep class androidx.media3.** { *; }
--keepclassmembers class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
--keep class androidx.media3.exoplayer.** { *; }
--keep interface androidx.media3.exoplayer.** { *; }
 
 ##──────────────────────────────────────────────────────────────────────────────
 ## 20. Room — was MISSING
@@ -236,21 +224,18 @@
 -dontwarn com.google.protobuf.**
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 23. Lottie — was MISSING
+## 23. Lottie
 ##──────────────────────────────────────────────────────────────────────────────
--keep class com.airbnb.lottie.** { *; }
 -dontwarn com.airbnb.lottie.**
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 24. MaterialKolor — was MISSING
+## 24. MaterialKolor
 ##──────────────────────────────────────────────────────────────────────────────
--keep class com.materialkolor.** { *; }
 -dontwarn com.materialkolor.**
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 25. AndroidX DataStore — was MISSING
+## 25. AndroidX DataStore
 ##──────────────────────────────────────────────────────────────────────────────
--keep class androidx.datastore.** { *; }
 -dontwarn androidx.datastore.**
 
 ##──────────────────────────────────────────────────────────────────────────────
@@ -266,29 +251,29 @@
 ##──────────────────────────────────────────────────────────────────────────────
 ## 27. Reorderable (Compose drag-and-drop)
 ##──────────────────────────────────────────────────────────────────────────────
--keep class sh.calvin.reorderable.** { *; }
 -dontwarn sh.calvin.reorderable.**
 
 ##──────────────────────────────────────────────────────────────────────────────
 ## 28. Palette
 ##──────────────────────────────────────────────────────────────────────────────
--keep class androidx.palette.** { *; }
 -dontwarn androidx.palette.**
 
 ##──────────────────────────────────────────────────────────────────────────────
 ## 29. Shimmer
 ##──────────────────────────────────────────────────────────────────────────────
--keep class com.valentinilk.shimmer.** { *; }
 -dontwarn com.valentinilk.shimmer.**
 
 ##──────────────────────────────────────────────────────────────────────────────
 ## 30. Smooth Corner Rect
 ##──────────────────────────────────────────────────────────────────────────────
--keep class com.github.racra.** { *; }
 -dontwarn com.github.racra.**
 
 ##──────────────────────────────────────────────────────────────────────────────
-## 31. InnerTube module (music API models)
+## 31. InnerTube module (kotlinx.serialization only; allow R8 code shrinking)
 ##──────────────────────────────────────────────────────────────────────────────
--keep class com.music.innertube.** { *; }
--keepclassmembers class com.music.innertube.** { *; }
+-keepclassmembers class com.music.innertube.models.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.music.innertube.models.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}

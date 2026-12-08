@@ -50,6 +50,14 @@ class vivimusicWidgetManager @Inject constructor(
         return manager.getAppWidgetIds(component).isNotEmpty()
     }
 
+    fun hasAnyPlaybackWidgets(): Boolean {
+        val manager = AppWidgetManager.getInstance(context)
+        val musicComponent = ComponentName(context, MusicWidgetReceiver::class.java)
+        if (manager.getAppWidgetIds(musicComponent).isNotEmpty()) return true
+        val turntableComponent = ComponentName(context, TurntableWidgetReceiver::class.java)
+        return manager.getAppWidgetIds(turntableComponent).isNotEmpty()
+    }
+
     fun updateWidgetProgress(
         duration: Long,
         currentPosition: Long
@@ -81,17 +89,32 @@ class vivimusicWidgetManager @Inject constructor(
         currentPosition: Long = 0
     ) {
         val appWidgetManager = AppWidgetManager.getInstance(context)
+        val componentName = ComponentName(context, MusicWidgetReceiver::class.java)
+        val widgetIds = appWidgetManager.getAppWidgetIds(componentName)
+        val turntableComponentName = ComponentName(context, TurntableWidgetReceiver::class.java)
+        val turntableWidgetIds = appWidgetManager.getAppWidgetIds(turntableComponentName)
+
+        if (widgetIds.isEmpty() && turntableWidgetIds.isEmpty()) {
+            cachedArtworkUri = null
+            cachedAlbumArt = null
+            cachedCircularAlbumArt = null
+            return
+        }
 
         // Use cached album art if URI hasn't changed, otherwise load new one
         val albumArt: Bitmap?
         val circularAlbumArt: Bitmap?
-        
+
         if (artworkUri != null && artworkUri == cachedArtworkUri && cachedAlbumArt != null) {
             albumArt = cachedAlbumArt
             circularAlbumArt = cachedCircularAlbumArt
         } else {
             albumArt = artworkUri?.let { loadAlbumArt(it, 300) }
-            circularAlbumArt = albumArt?.let { getCircularBitmap(it) }
+            circularAlbumArt = if (turntableWidgetIds.isNotEmpty()) {
+                albumArt?.let { getCircularBitmap(it) }
+            } else {
+                null
+            }
             // Update cache
             cachedArtworkUri = artworkUri
             cachedAlbumArt = albumArt
@@ -99,8 +122,6 @@ class vivimusicWidgetManager @Inject constructor(
         }
 
         // Update main music player widgets
-        val componentName = ComponentName(context, MusicWidgetReceiver::class.java)
-        val widgetIds = appWidgetManager.getAppWidgetIds(componentName)
         if (widgetIds.isNotEmpty()) {
             widgetIds.forEach { widgetId ->
                 val options = appWidgetManager.getAppWidgetOptions(widgetId)
@@ -119,8 +140,6 @@ class vivimusicWidgetManager @Inject constructor(
         }
 
         // Update turntable widgets
-        val turntableComponentName = ComponentName(context, TurntableWidgetReceiver::class.java)
-        val turntableWidgetIds = appWidgetManager.getAppWidgetIds(turntableComponentName)
         if (turntableWidgetIds.isNotEmpty()) {
             val turntableViews = createTurntableRemoteViews(
                 circularAlbumArt,

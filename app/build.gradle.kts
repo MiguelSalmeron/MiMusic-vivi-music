@@ -7,6 +7,11 @@ val localPropertiesFile = rootProject.file("local.properties")
 if (localPropertiesFile.exists()) {
     localProperties.load(localPropertiesFile.inputStream())
 }
+val releaseSigningProperties = Properties()
+val releaseSigningPropertiesFile = file("keystore/signing.properties")
+if (releaseSigningPropertiesFile.exists()) {
+    releaseSigningProperties.load(releaseSigningPropertiesFile.inputStream())
+}
 plugins {
     id("com.android.application")
     alias(libs.plugins.hilt)
@@ -70,18 +75,30 @@ android {
         create("arm64") {
             dimension = "abi"
             buildConfigField("String", "ARCHITECTURE", "\"arm64\"")
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
         }
         create("armeabi") {
             dimension = "abi"
             buildConfigField("String", "ARCHITECTURE", "\"armeabi\"")
+            ndk {
+                abiFilters += "armeabi-v7a"
+            }
         }
         create("x86") {
             dimension = "abi"
             buildConfigField("String", "ARCHITECTURE", "\"x86\"")
+            ndk {
+                abiFilters += "x86"
+            }
         }
         create("x86_64") {
             dimension = "abi"
             buildConfigField("String", "ARCHITECTURE", "\"x86_64\"")
+            ndk {
+                abiFilters += "x86_64"
+            }
         }
     }
 
@@ -93,10 +110,17 @@ android {
             keyPassword = "android"
         }
         create("release") {
-            storeFile = file("keystore/release.keystore")
+            storeFile = file(
+                System.getenv("STORE_FILE")
+                    ?: releaseSigningProperties.getProperty("STORE_FILE")
+                    ?: "keystore/release.keystore"
+            )
             storePassword = System.getenv("STORE_PASSWORD")
+                ?: releaseSigningProperties.getProperty("STORE_PASSWORD")
             keyAlias = System.getenv("KEY_ALIAS")
+                ?: releaseSigningProperties.getProperty("KEY_ALIAS")
             keyPassword = System.getenv("KEY_PASSWORD")
+                ?: releaseSigningProperties.getProperty("KEY_PASSWORD")
         }
         getByName("debug") {
             keyAlias = "androiddebugkey"
@@ -287,7 +311,6 @@ dependencies {
     "gmsImplementation"(libs.cast.framework)
 
     implementation(libs.room.runtime)
-    implementation(libs.kuromoji.ipadic)
     implementation(libs.tinypinyin)
     ksp(libs.room.compiler)
     implementation(libs.room.ktx)
@@ -295,7 +318,6 @@ dependencies {
     implementation(libs.apache.lang3)
 
     implementation(libs.hilt)
-    implementation(libs.jsoup)
     ksp(libs.hilt.compiler)
 
     implementation(project(":innertube"))
