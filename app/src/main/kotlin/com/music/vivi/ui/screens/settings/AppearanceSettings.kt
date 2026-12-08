@@ -323,7 +323,7 @@ fun AppearanceSettings(
     )
     val (canvasThumbnailAnimation, onCanvasThumbnailAnimationChange) = rememberPreference(
         CanvasThumbnailAnimationKey,
-        defaultValue = true
+        defaultValue = false
     )
     val (canvasSource) = rememberEnumPreference(
         CanvasSourceKey,

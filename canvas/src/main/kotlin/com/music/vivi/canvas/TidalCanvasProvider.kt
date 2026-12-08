@@ -39,6 +39,9 @@ object TidalCanvasProvider {
 
     private val client by lazy {
         HttpClient(OkHttp) {
+            engine {
+                CanvasNetworkConfig.okHttpClient?.let { preconfigured = it }
+            }
             install(ContentNegotiation) { json(json) }
             install(HttpTimeout) {
                 connectTimeoutMillis = 15_000

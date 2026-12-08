@@ -377,10 +377,10 @@ fun Thumbnail(
         }
     }
 
-    // Prefetch high-quality thumbnails for the carousel items (previous, current, and next)
+    // Prefetch thumbnails for the carousel items (previous, current, and next)
     LaunchedEffect(mediaItems) {
         mediaItems.forEach { item ->
-            val artworkUri = item.mediaMetadata.artworkUri?.toString()?.resize(1200, 1200) ?: return@forEach
+            val artworkUri = item.mediaMetadata.artworkUri?.toString()?.resize(800, 800) ?: return@forEach
             val request = ImageRequest.Builder(context)
                 .data(artworkUri)
                 .memoryCachePolicy(CachePolicy.ENABLED)
@@ -625,22 +625,26 @@ private fun ThumbnailItem(
     val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
     val isCurrentItem = item.mediaId == currentMediaId
     
-    val infiniteTransition = rememberInfiniteTransition(label = "ThumbnailRotation")
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = if (isPlaying && rotatingThumbnail && isCurrentItem) 360f else 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(20000, easing = LinearEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
-        ),
-        label = "Rotation"
-    )
+    val rotation = if (isPlaying && rotatingThumbnail && isCurrentItem) {
+        val infiniteTransition = rememberInfiniteTransition(label = "ThumbnailRotation")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(20000, easing = LinearEasing),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+            ),
+            label = "Rotation"
+        ).value
+    } else {
+        0f
+    }
 
     val incrementalSeekSkipEnabled by rememberPreference(SeekExtraSeconds, defaultValue = false)
     var skipMultiplier by remember { mutableIntStateOf(1) }
     var lastTapTime by remember { mutableLongStateOf(0L) }
 
-    val canvasThumbnailAnimation by rememberPreference(CanvasThumbnailAnimationKey, defaultValue = true)
+    val canvasThumbnailAnimation by rememberPreference(CanvasThumbnailAnimationKey, defaultValue = false)
 
     Box(
         modifier = modifier
@@ -744,7 +748,7 @@ private fun ThumbnailItem(
                     }
 
                     ThumbnailImage(
-                        artworkUri = artworkUriToUse?.resize(1200, 1200),
+                        artworkUri = artworkUriToUse?.resize(800, 800),
                         cropArtwork = cropAlbumArt
                     )
                 }

@@ -428,7 +428,11 @@ fun ExploreScreen(
                         contentPadding = PaddingValues(6.dp),
                         modifier = Modifier.height((MoodAndGenresButtonHeight + 12.dp) * 4 + 12.dp),
                     ) {
-                        items(moodAndGenres) {
+                        items(
+                            items = moodAndGenres.distinctBy { "${it.endpoint.browseId}_${it.endpoint.params.orEmpty()}_${it.title}" },
+                            key = { "${it.endpoint.browseId}_${it.endpoint.params.orEmpty()}_${it.title}" },
+                            contentType = { "mood_genre" },
+                        ) {
                             MoodAndGenresButton(
                                 title = it.title,
                                 onClick = {

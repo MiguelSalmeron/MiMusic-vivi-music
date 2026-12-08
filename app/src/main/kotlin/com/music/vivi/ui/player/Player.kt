@@ -89,6 +89,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -103,7 +106,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
@@ -112,8 +114,8 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.toArgb
@@ -134,11 +136,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.hazeEffect
+import com.music.vivi.ui.utils.rememberAmbientBlurredBitmap
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.media3.common.C
@@ -264,7 +262,6 @@ fun BottomSheetPlayer(
     val menuState = LocalMenuState.current
     val bottomSheetPageState = LocalBottomSheetPageState.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    val playerHazeState = remember { HazeState() }
 
     val (useNewPlayerDesign, onUseNewPlayerDesignChange) = rememberPreference(
         UseNewPlayerDesignKey,
@@ -291,7 +288,7 @@ fun BottomSheetPlayer(
         if (darkTheme == DarkMode.AUTO) isSystemInDarkTheme else darkTheme == DarkMode.ON
     }
 
-    val enableCanvas by rememberPreference(CanvasThumbnailAnimationKey, true)
+    val enableCanvas by rememberPreference(CanvasThumbnailAnimationKey, false)
     val (canvasSource) = rememberEnumPreference(CanvasSourceKey, defaultValue = CanvasSource.AUTO)
 
     val shouldUseDarkButtonColors = remember(playerBackground, useDarkTheme) {
@@ -390,35 +387,29 @@ fun BottomSheetPlayer(
     // Use Cast state when casting, otherwise local player
     val effectiveIsPlaying = if (isCasting) castIsPlaying else isPlaying
 
-    // Use State objects for position/duration to pass to MiniPlayer without causing recomposition
+    // Use State objects for position/duration to pass to MiniPlayer and ProgressSection without causing recomposition
     // These states persist across playback state changes to ensure continuous progress updates
     val positionState = remember { mutableLongStateOf(0L) }
     val durationState = remember { mutableLongStateOf(0L) }
-    
-    // Convenience accessors for local use
-    var position by positionState
-    var duration by durationState
-    
-    val effectivePosition by remember {
-        derivedStateOf {
-            if (isCasting) {
-                castPosition
-            } else {
-                position
-            }
-        }
+    val sliderPositionState = remember { mutableStateOf<Long?>(null) }
+    val castPositionState = rememberUpdatedState(castPosition)
+    val sleepTimerTimeLeftState = remember { mutableLongStateOf(0L) }
+    val sliderPositionProvider = remember(isCasting) {
+        { sliderPositionState.value ?: if (isCasting) castPositionState.value else null }
     }
-    
-    var sliderPosition by remember {
-        mutableStateOf<Long?>(null)
-    }
+    val isSeekingProvider = remember { { sliderPositionState.value != null } }
+
     // Track when we last manually set position to avoid Cast overwriting it
     var lastManualSeekTime by remember { mutableLongStateOf(0L) }
     
     var gradientColors by remember {
         mutableStateOf<List<Color>>(emptyList())
     }
-    val gradientColorsCache = remember { mutableMapOf<String, List<Color>>() }
+    val gradientColorsCache = remember {
+        object : LinkedHashMap<String, List<Color>>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Color>>?): Boolean = size > 48
+        }
+    }
 
     if (!canSkipNext && automix.isNotEmpty()) {
         playerConnection.service.addToQueueAutomix(automix[0], 0)
@@ -758,14 +749,11 @@ fun BottomSheetPlayer(
             playerConnection.service.sleepTimer.isActive
         }
 
-    var sleepTimerTimeLeft by remember {
-        mutableLongStateOf(0L)
-    }
 
-    LaunchedEffect(sleepTimerEnabled) {
-        if (sleepTimerEnabled) {
+    LaunchedEffect(sleepTimerEnabled, state.isCollapsed) {
+        if (sleepTimerEnabled && !state.isCollapsed) {
             while (isActive) {
-                sleepTimerTimeLeft =
+                sleepTimerTimeLeftState.longValue =
                     if (playerConnection.service.sleepTimer.pauseWhenSongEnd) {
                         playerConnection.player.duration - playerConnection.player.currentPosition
                     } else {
@@ -788,38 +776,37 @@ fun BottomSheetPlayer(
         mutableStateOf(false)
     }
 
-    // Position update - only for local playback
-    // When casting, we use castPosition directly to avoid sync issues
-    // Use isPlaying instead of playbackState to ensure continuous updates during playback
-    LaunchedEffect(isPlaying, isCasting) {
+    // Position update - only for local playback; slower cadence when collapsed to MiniPlayer
+    LaunchedEffect(isPlaying, isCasting, state.isCollapsed) {
         if (!isCasting && isPlaying) {
+            val pollIntervalMs = if (state.isCollapsed) 1000L else 250L
             while (isActive) {
-                delay(100) // Update more frequently for smoother progress bar
-                if (sliderPosition == null) { // Only update if user isn't dragging
-                    position = playerConnection.player.currentPosition
-                    duration = playerConnection.player.duration
+                if (sliderPositionState.value == null) {
+                    positionState.longValue = playerConnection.player.currentPosition
+                    durationState.longValue = playerConnection.player.duration
                 }
+                delay(pollIntervalMs)
             }
         }
     }
-    
+
     // Also update position when playback state changes (e.g., song change, seek)
     LaunchedEffect(playbackState, mediaMetadata?.id) {
         if (!isCasting) {
-            position = playerConnection.player.currentPosition
-            duration = playerConnection.player.duration
+            positionState.longValue = playerConnection.player.currentPosition
+            durationState.longValue = playerConnection.player.duration
         }
     }
-    
+
     // When casting, use Cast position/duration directly
     // But wait a bit after manual seeks to let Cast catch up
     LaunchedEffect(isCasting, castPosition, castDuration) {
-        if (isCasting && sliderPosition == null) {
+        if (isCasting && sliderPositionState.value == null) {
             val timeSinceManualSeek = System.currentTimeMillis() - lastManualSeekTime
             if (timeSinceManualSeek > 1500) {
                 // Only update from Cast if we haven't manually seeked recently
-                position = castPosition
-                if (castDuration > 0) duration = castDuration
+                positionState.longValue = castPosition
+                if (castDuration > 0) durationState.longValue = castDuration
             }
         }
     }
@@ -864,45 +851,35 @@ fun BottomSheetPlayer(
                 ) {
                     when (playerBackground) {
                     PlayerBackgroundStyle.BLUR -> {
+                        val blurredBackdrop = rememberAmbientBlurredBitmap(
+                            imageUrl = mediaMetadata?.thumbnailUrl,
+                            size = 96,
+                            blurRadius = 6,
+                        )
                         AnimatedContent(
-                            targetState = mediaMetadata?.thumbnailUrl,
+                            targetState = blurredBackdrop,
                             transitionSpec = {
                                 fadeIn(tween(800)).togetherWith(fadeOut(tween(800)))
                             },
                             label = "blurBackground"
-                        ) { thumbnailUrl ->
-                            if (thumbnailUrl != null) {
+                        ) { backdrop ->
+                            if (backdrop != null) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .alpha(backgroundAlpha)
                                 ) {
-                                    // 1. The source component displaying the unblurred image
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(thumbnailUrl)
-                                            .size(256, 256) // high enough resolution for good source detail
-                                            .allowHardware(false)
-                                            .build(),
+                                    Image(
+                                        bitmap = backdrop,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .hazeSource(state = playerHazeState) // Mark as blur source
+                                        filterQuality = FilterQuality.Medium,
+                                        modifier = Modifier.fillMaxSize()
                                     )
-
-                                    // 2. The overlay component rendering the Haze blur effect
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .hazeEffect(
-                                                state = playerHazeState,
-                                                style = HazeStyle(
-                                                    blurRadius = 80.dp,
-                                                    tint = HazeTint(Color.Black.copy(alpha = 0.30f)),
-                                                    noiseFactor = 0.15f
-                                                )
-                                            )
+                                            .background(Color.Black.copy(alpha = 0.30f))
                                     )
                                 }
                             }
@@ -949,18 +926,22 @@ fun BottomSheetPlayer(
                             label = "GlowAnimatedContent"
                         ) { colors ->
                             if (colors.isNotEmpty()) {
-                                val infiniteTransition =
-                                    rememberInfiniteTransition(label = "GlowAnimation")
+                                val progress = if (effectiveIsPlaying) {
+                                    val infiniteTransition =
+                                        rememberInfiniteTransition(label = "GlowAnimation")
 
-                                val progress by infiniteTransition.animateFloat(
-                                    initialValue = 0f,
-                                    targetValue = 1f,
-                                    animationSpec = infiniteRepeatable(
-                                        animation = tween(20000, easing = LinearEasing),
-                                        repeatMode = RepeatMode.Restart
-                                    ),
-                                    label = "glowProgress"
-                                )
+                                    infiniteTransition.animateFloat(
+                                        initialValue = 0f,
+                                        targetValue = 1f,
+                                        animationSpec = infiniteRepeatable(
+                                            animation = tween(20000, easing = LinearEasing),
+                                            repeatMode = RepeatMode.Restart
+                                        ),
+                                        label = "glowProgress"
+                                    ).value
+                                } else {
+                                    0f
+                                }
 
                                 fun rotatedColorAt(index: Int): Color {
                                     val size = colors.size
@@ -1097,6 +1078,11 @@ fun BottomSheetPlayer(
                         }
                     }
                     PlayerBackgroundStyle.APPLE_MUSIC -> {
+                        val appleBlurredBackdrop = rememberAmbientBlurredBitmap(
+                            imageUrl = mediaMetadata?.thumbnailUrl,
+                            size = 96,
+                            blurRadius = 8,
+                        )
                         AnimatedContent(
                             targetState = mediaMetadata?.thumbnailUrl,
                             transitionSpec = {
@@ -1110,19 +1096,16 @@ fun BottomSheetPlayer(
                                         .fillMaxSize()
                                         .alpha(backgroundAlpha)
                                 ) {
-                                    // Layer 1: Full-Screen Blurred Background
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(thumbnailUrl)
-                                            .size(128, 128) // Downsample significantly for performance
-                                            .allowHardware(false)
-                                            .build(),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .blur(150.dp)
-                                    )
+                                    // Layer 1: Single static CPU pre-blurred ambient backdrop
+                                    if (appleBlurredBackdrop != null) {
+                                        Image(
+                                            bitmap = appleBlurredBackdrop,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            filterQuality = FilterQuality.Medium,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
 
                                     // Layer 2: Clear Artwork (Limited to top 60% of screen)
                                     // Fades out when lyrics are shown to provide a full-screen blur
@@ -1157,14 +1140,14 @@ fun BottomSheetPlayer(
                                         AsyncImage(
                                             model = ImageRequest.Builder(context)
                                                 .data(thumbnailUrl)
-                                                .size(CoilSize.ORIGINAL)
+                                                .size(720, 720)
                                                 .build(),
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
 
-                                        if (enableCanvas && canvasArtwork != null && backgroundAlpha > 0.01f) {
+                                        if (enableCanvas && canvasArtwork != null && state.isExpanded && backgroundAlpha > 0.01f) {
                                             BackgroundVideoView(
                                                 videoUrl = canvasArtwork?.animatedTall ?: canvasArtwork?.animated ?: canvasArtwork?.videoUrl ?: "",
                                                 isPlaying = isPlaying,
@@ -1192,133 +1175,96 @@ fun BottomSheetPlayer(
                         }
                     }
                     PlayerBackgroundStyle.LIVE_MESH -> {
-                        val infiniteTransition = rememberInfiniteTransition(label = "liveMeshRotation")
-                        
-                        val anchorRotation by infiniteTransition.animateFloat(
-                            initialValue = 0f,
-                            targetValue = -360f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(80000, easing = LinearEasing),
-                                repeatMode = RepeatMode.Restart
-                            ),
-                            label = "anchorRotation"
+                        val liveMeshBackdrop = rememberAmbientBlurredBitmap(
+                            imageUrl = mediaMetadata?.thumbnailUrl,
+                            size = 96,
+                            blurRadius = 7,
+                            saturation = 1.8f,
                         )
-                        
-                        val fastRotation by infiniteTransition.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 360f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(40000, easing = LinearEasing),
-                                repeatMode = RepeatMode.Restart
-                            ),
-                            label = "fastRotation"
-                        )
-                        
-                        val slowRotation by infiniteTransition.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 360f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(60000, easing = LinearEasing),
-                                repeatMode = RepeatMode.Restart
-                            ),
-                            label = "slowRotation"
-                        )
+                        val anchorRotation: Float
+                        val fastRotation: Float
+                        if (effectiveIsPlaying) {
+                            val infiniteTransition = rememberInfiniteTransition(label = "liveMeshRotation")
+                            anchorRotation = infiniteTransition.animateFloat(
+                                initialValue = 0f,
+                                targetValue = -360f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(80000, easing = LinearEasing),
+                                    repeatMode = RepeatMode.Restart
+                                ),
+                                label = "anchorRotation"
+                            ).value
+                            fastRotation = infiniteTransition.animateFloat(
+                                initialValue = 0f,
+                                targetValue = 360f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(45000, easing = LinearEasing),
+                                    repeatMode = RepeatMode.Restart
+                                ),
+                                label = "fastRotation"
+                            ).value
+                        } else {
+                            anchorRotation = 0f
+                            fastRotation = 0f
+                        }
 
                         AnimatedContent(
-                            targetState = mediaMetadata?.thumbnailUrl,
+                            targetState = liveMeshBackdrop,
                             transitionSpec = {
-                                fadeIn(tween(1500)).togetherWith(fadeOut(tween(1500)))
+                                fadeIn(tween(1200)).togetherWith(fadeOut(tween(1200)))
                             },
                             label = "liveMeshBackground"
-                        ) { thumbnailUrl ->
-                            if (thumbnailUrl != null) {
+                        ) { backdrop ->
+                            if (backdrop != null) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .alpha(backgroundAlpha)
-                                        .graphicsLayer {
-                                            // Scale up to avoid showing edges during rotation
-                                            scaleX = 1.7f
-                                            scaleY = 1.7f
-                                        }
                                 ) {
-                                    val matrix = remember { 
-                                        val m = ColorMatrix()
-                                        m.setToSaturation(1.8f) // Reduced to avoid neon look
-                                        m
-                                    }
-                                    val colorFilter = ColorFilter.colorMatrix(matrix)
-
-                                    // Layer 1: The Anchor (Full Image, Counter-Clockwise)
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(thumbnailUrl)
-                                            .size(128, 128) // Downsample significantly for performance
-                                            .allowHardware(false)
-                                            .build(),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        colorFilter = colorFilter,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .blur(100.dp)
-                                            .graphicsLayer { rotationZ = anchorRotation }
-                                    )
-
-                                    // Layer 2: Fast Rotating Crop (Top-Left)
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(thumbnailUrl)
-                                            .size(128, 128) // Downsample significantly for performance
-                                            .allowHardware(false)
-                                            .build(),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        colorFilter = colorFilter,
-                                        alignment = Alignment.TopStart,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .blur(120.dp)
-                                            .graphicsLayer { 
-                                                rotationZ = fastRotation
-                                                alpha = 0.6f
-                                            }
-                                    )
-
-                                    // Layer 3: Slow Rotating Crop (Bottom-Right)
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(thumbnailUrl)
-                                            .size(128, 128) // Downsample significantly for performance
-                                            .allowHardware(false)
-                                            .build(),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        colorFilter = colorFilter,
-                                        alignment = Alignment.BottomEnd,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .blur(120.dp)
-                                            .graphicsLayer { 
-                                                rotationZ = slowRotation
-                                                alpha = 0.5f
-                                            }
-                                    )
-                                    
-                                    // Global dark tint to prevent neon look + vertical gradient for depth
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .background(Color.Black.copy(alpha = 0.2f))
-                                    )
+                                            .graphicsLayer {
+                                                scaleX = 1.7f
+                                                scaleY = 1.7f
+                                            }
+                                    ) {
+                                        // Layer 1: Anchor (pre-saturated + pre-blurred in CPU, counter-clockwise)
+                                        Image(
+                                            bitmap = backdrop,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            filterQuality = FilterQuality.Medium,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer { rotationZ = anchorRotation }
+                                        )
+
+                                        // Layer 2: Counter-rotating organic depth layer
+                                        Image(
+                                            bitmap = backdrop,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            alignment = Alignment.TopStart,
+                                            filterQuality = FilterQuality.Medium,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    rotationZ = fastRotation
+                                                    alpha = 0.55f
+                                                }
+                                        )
+                                    }
+
+                                    // Single unified dark tint + vertical depth scrim
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .background(
                                                 Brush.verticalGradient(
                                                     listOf(
-                                                        Color.Transparent,
-                                                        Color.Black.copy(alpha = 0.25f)
+                                                        Color.Black.copy(alpha = 0.20f),
+                                                        Color.Black.copy(alpha = 0.40f)
                                                     )
                                                 )
                                             )
@@ -1872,290 +1818,41 @@ fun BottomSheetPlayer(
 
             Spacer(Modifier.height(if (useNewPlayerDesign) 24.dp else 8.dp))
 
-            when (sliderStyle) {
-                SliderStyle.DEFAULT -> {
-                    Slider(
-                        value = (sliderPosition ?: effectivePosition).toFloat(),
-                        valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-                        onValueChange = {
-                            if (!isListenTogetherGuest) {
-                                sliderPosition = it.toLong()
-                            }
-                        },
-                        onValueChangeFinished = {
-                            if (!isListenTogetherGuest) {
-                                sliderPosition?.let {
-                                    if (isCasting) {
-                                        castHandler?.seekTo(it)
-                                        lastManualSeekTime = System.currentTimeMillis()
-                                    } else {
-                                        playerConnection.player.seekTo(it)
-                                    }
-                                    position = it
-                                }
-                                sliderPosition = null
-                            }
-                        },
-                        enabled = !isListenTogetherGuest,
-                        colors = PlayerSliderColors.getSliderColors(
-                            activeColor = if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f),
-                            playerBackground = playerBackground,
-                            useDarkTheme = useDarkTheme
-                        ),
-                        modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
-                    )
-                }
-
-                SliderStyle.WAVY -> {
-                    if (squigglySlider) {
-                        SquigglySlider(
-                            value = (sliderPosition ?: effectivePosition).toFloat(),
-                            valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-                            onValueChange = {
-                                sliderPosition = it.toLong()
-                            },
-                            onValueChangeFinished = {
-                                sliderPosition?.let {
-                                    if (isCasting) {
-                                        castHandler?.seekTo(it)
-                                        lastManualSeekTime = System.currentTimeMillis()
-                                    } else {
-                                        playerConnection.player.seekTo(it)
-                                    }
-                                    position = it
-                                }
-                                sliderPosition = null
-                            },
-                            modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
-                            colors = PlayerSliderColors.getSliderColors(
-                                activeColor = if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f),
-                                playerBackground = playerBackground,
-                                useDarkTheme = useDarkTheme
-                            ),
-                            isPlaying = effectiveIsPlaying,
-                        )
+            PlayerProgressSection(
+                mediaMetadataId = mediaMetadata.id,
+                positionState = positionState,
+                durationState = durationState,
+                castPositionState = castPositionState,
+                sliderPositionState = sliderPositionState,
+                sleepTimerTimeLeftState = sleepTimerTimeLeftState,
+                isCasting = isCasting,
+                effectiveIsPlaying = effectiveIsPlaying,
+                isListenTogetherGuest = isListenTogetherGuest,
+                sliderStyle = sliderStyle,
+                squigglySlider = squigglySlider,
+                useNewPlayerDesign = useNewPlayerDesign,
+                showAudioQualityBadge = showAudioQualityBadge,
+                sleepTimerEnabled = sleepTimerEnabled,
+                audioQuality = audioQuality,
+                playerBackground = playerBackground,
+                useDarkTheme = useDarkTheme,
+                textButtonColor = textButtonColor,
+                textBackgroundColor = TextBackgroundColor,
+                onSeekTo = { targetMs ->
+                    if (isCasting) {
+                        castHandler?.seekTo(targetMs)
+                        lastManualSeekTime = System.currentTimeMillis()
                     } else {
-                        WavySlider(
-                            value = (sliderPosition ?: effectivePosition).toFloat(),
-                            valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-                            onValueChange = {
-                                sliderPosition = it.toLong()
-                            },
-                            onValueChangeFinished = {
-                                sliderPosition?.let {
-                                    if (isCasting) {
-                                        castHandler?.seekTo(it)
-                                        lastManualSeekTime = System.currentTimeMillis()
-                                    } else {
-                                        playerConnection.player.seekTo(it)
-                                    }
-                                    position = it
-                                }
-                                sliderPosition = null
-                            },
-                            colors = PlayerSliderColors.getSliderColors(
-                                activeColor = if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f),
-                                playerBackground = playerBackground,
-                                useDarkTheme = useDarkTheme
-                            ),
-                            modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
-                            isPlaying = effectiveIsPlaying
-                        )
+                        playerConnection.player.seekTo(targetMs)
                     }
-                }
-
-                SliderStyle.SLIM -> {
-                    val trackInteractionSource = remember { MutableInteractionSource() }
-                    val isTrackDragged by trackInteractionSource.collectIsDraggedAsState()
-                    val isTrackPressed by trackInteractionSource.collectIsPressedAsState()
-                    val isTrackActive = (isTrackDragged || isTrackPressed) && !useNewPlayerDesign
-
-                    val trackHeight by animateDpAsState(
-                        targetValue = if (isTrackActive) 16.dp else 10.dp,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium
-                        ),
-                        label = "trackHeight"
-                    )
-
-                    Slider(
-                        value = (sliderPosition ?: effectivePosition).toFloat(),
-                        valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-                        onValueChange = {
-                            if (!isListenTogetherGuest) {
-                                sliderPosition = it.toLong()
-                            }
-                        },
-                        onValueChangeFinished = {
-                            if (!isListenTogetherGuest) {
-                                sliderPosition?.let {
-                                    if (isCasting) {
-                                        castHandler?.seekTo(it)
-                                        lastManualSeekTime = System.currentTimeMillis()
-                                    } else {
-                                        playerConnection.player.seekTo(it)
-                                    }
-                                    position = it
-                                }
-                                sliderPosition = null
-                            }
-                        },
-                        enabled = !isListenTogetherGuest,
-                        interactionSource = trackInteractionSource,
-                        thumb = { Spacer(modifier = Modifier.size(0.dp)) },
-                        track = { sliderState ->
-                            PlayerSliderTrack(
-                                sliderState = sliderState,
-                                trackHeight = trackHeight,
-                                colors = PlayerSliderColors.getSliderColors(
-                                    activeColor = if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f),
-                                    playerBackground = playerBackground,
-                                    useDarkTheme = useDarkTheme
-                                )
-                            )
-                        },
-                        modifier = Modifier.padding(horizontal = PlayerHorizontalPadding)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(4.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = PlayerHorizontalPadding + 4.dp),
-            ) {
-                Text(
-                    text = makeTimeString(sliderPosition ?: effectivePosition),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextBackgroundColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                if (!useNewPlayerDesign && (showAudioQualityBadge || sleepTimerEnabled)) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(TextBackgroundColor.copy(alpha = 0.08f))
-                            .border(
-                                width = 0.5.dp,
-                                color = TextBackgroundColor.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(4.dp)
-                            )
-                            .clickable(enabled = !sleepTimerEnabled) {
-                                mediaMetadata.id.let {
-                                    bottomSheetPageState.show {
-                                        ShowMediaInfo(it)
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        AnimatedContent(
-                            targetState = sleepTimerEnabled,
-                            transitionSpec = {
-                                fadeIn(animationSpec = tween(300)) togetherWith
-                                        fadeOut(animationSpec = tween(300))
-                            },
-                            label = "QualityTimerSwitcher"
-                        ) { isTimerActive ->
-                            if (isTimerActive) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.sleep_timer),
-                                        contentDescription = null,
-                                        tint = TextBackgroundColor.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = makeTimeString(sleepTimerTimeLeft.coerceAtLeast(0)),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.5.sp
-                                        ),
-                                        color = TextBackgroundColor.copy(alpha = 0.8f),
-                                        maxLines = 1,
-                                    )
-                                }
-                            } else {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    val infiniteTransition = rememberInfiniteTransition(label = "QualityIconTransition")
-                                    val animatedRotation by infiniteTransition.animateFloat(
-                                        initialValue = 0f,
-                                        targetValue = 360f,
-                                        animationSpec = infiniteRepeatable(
-                                            animation = tween(2000, easing = LinearEasing),
-                                            repeatMode = RepeatMode.Restart
-                                        ),
-                                        label = "QualityIconRotation"
-                                    )
-
-                                    val iconBrush = Brush.sweepGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            TextBackgroundColor.copy(alpha = 1.0f),
-                                            Color.Transparent
-                                        )
-                                    )
-
-                                    Icon(
-                                        painter = painterResource(R.drawable.stream_old_player),
-                                        contentDescription = null,
-                                        tint = Color.Unspecified,
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .graphicsLayer(alpha = 0.99f)
-                                            .drawWithCache {
-                                                onDrawWithContent {
-                                                    drawContent()
-                                                    rotate(animatedRotation) {
-                                                        drawRect(iconBrush, blendMode = BlendMode.SrcIn)
-                                                    }
-                                                }
-                                            }
-                                    )
-                                    Text(
-                                        text = when (audioQuality) {
-                                            AudioQuality.AUTO -> stringResource(R.string.audio_quality_auto)
-                                            AudioQuality.HIGH -> stringResource(R.string.audio_quality_high)
-                                            AudioQuality.LOW -> stringResource(R.string.audio_quality_low)
-                                        }.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.5.sp
-                                        ),
-                                        color = TextBackgroundColor.copy(alpha = 0.8f),
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
+                    positionState.longValue = targetMs
+                },
+                onShowMediaInfo = { id ->
+                    bottomSheetPageState.show {
+                        ShowMediaInfo(id)
                     }
-                }
-
-                Text(
-                    text = if (duration != C.TIME_UNSET) makeTimeString(duration) else "",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextBackgroundColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+                },
+            )
 
             Spacer(Modifier.height(if (useNewPlayerDesign) 24.dp else 8.dp))
 
@@ -2621,9 +2318,6 @@ fun BottomSheetPlayer(
                             .weight(1f)
                             .nestedScroll(state.preUpPostDownNestedScrollConnection)
                     ) {
-                        // Remember lambdas to prevent unnecessary recomposition
-                        val currentSliderPosition by rememberUpdatedState(sliderPosition)
-                        val sliderPositionProvider = remember { { currentSliderPosition } }
                         val isExpandedProvider = remember(state) { { state.isExpanded } }
                         AnimatedContent(
                             targetState = showInlineLyrics,
@@ -2634,7 +2328,8 @@ fun BottomSheetPlayer(
                                 InlineLyricsView(
                                     mediaMetadata = mediaMetadata,
                                     showLyrics = showLyrics,
-                                    positionProvider = { effectivePosition }
+                                    positionProvider = sliderPositionProvider,
+                                    isSeekingProvider = isSeekingProvider,
                                 )
                             } else {
                                 Thumbnail(
@@ -2683,9 +2378,6 @@ fun BottomSheetPlayer(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.weight(1f),
                     ) {
-                        // Remember lambdas to prevent unnecessary recomposition
-                        val currentSliderPosition by rememberUpdatedState(sliderPosition)
-                        val sliderPositionProvider = remember { { currentSliderPosition } }
                         val isExpandedProvider = remember(state) { { state.isExpanded } }
                         AnimatedContent(
                             targetState = showInlineLyrics,
@@ -2696,7 +2388,8 @@ fun BottomSheetPlayer(
                                 InlineLyricsView(
                                     mediaMetadata = mediaMetadata,
                                     showLyrics = showLyrics,
-                                    positionProvider = { effectivePosition }
+                                    positionProvider = sliderPositionProvider,
+                                    isSeekingProvider = isSeekingProvider,
                                 )
                             } else {
                                 Thumbnail(
@@ -2754,7 +2447,8 @@ fun BottomSheetPlayer(
 fun InlineLyricsView(
     mediaMetadata: MediaMetadata?,
     showLyrics: Boolean,
-    positionProvider: () -> Long
+    positionProvider: () -> Long?,
+    isSeekingProvider: () -> Boolean = { positionProvider() != null },
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val currentLyrics by playerConnection.currentLyrics.collectAsStateWithLifecycle(initialValue = null)
@@ -2810,6 +2504,7 @@ fun InlineLyricsView(
                 val lyricsContent: @Composable () -> Unit = {
                     Lyrics(
                         sliderPositionProvider = positionProvider,
+                        isSeekingProvider = isSeekingProvider,
                         modifier = Modifier.padding(horizontal = 24.dp),
                         showLyrics = showLyrics
                     )
@@ -2922,13 +2617,14 @@ private fun BackgroundVideoView(
     resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var isVideoReady by remember(videoUrl) { mutableStateOf(false) }
     
     val trackSelector = remember {
         DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
-                .setMaxVideoSize(4096, 4096)
-                .setForceHighestSupportedBitrate(true)
+                .setMaxVideoSize(1280, 1280)
+                .setMaxVideoBitrate(2_500_000)
                 .build()
         }
     }
@@ -2938,7 +2634,8 @@ private fun BackgroundVideoView(
             .setTrackSelector(trackSelector)
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setTargetBufferBytes(20 * 1024 * 1024) // 20MB buffer for 4K
+                    .setBufferDurationsMs(2500, 6000, 1000, 2000)
+                    .setTargetBufferBytes(4 * 1024 * 1024)
                     .build()
             )
             .build().apply {
@@ -2949,11 +2646,23 @@ private fun BackgroundVideoView(
             }
     }
 
-    val aspectRatioFrameLayout = remember(resizeMode) {
+    val aspectRatioFrameLayout = remember {
         AspectRatioFrameLayout(context).apply {
             this.resizeMode = resizeMode
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
+    }
+
+    DisposableEffect(lifecycleOwner, exoPlayer, isPlaying) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> exoPlayer.playWhenReady = false
+                Lifecycle.Event.ON_START -> exoPlayer.playWhenReady = isPlaying
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     DisposableEffect(exoPlayer) {
@@ -2965,6 +2674,9 @@ private fun BackgroundVideoView(
             }
             override fun onRenderedFirstFrame() {
                 isVideoReady = true
+            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isVideoReady = false
             }
         }
         exoPlayer.addListener(listener)
@@ -3023,6 +2735,294 @@ private fun BackgroundVideoView(
                 }
             }
         },
+        update = { view ->
+            if (view.resizeMode != resizeMode) {
+                view.resizeMode = resizeMode
+            }
+        },
         modifier = modifier.alpha(alpha)
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerProgressSection(
+    mediaMetadataId: String,
+    positionState: androidx.compose.runtime.State<Long>,
+    durationState: androidx.compose.runtime.State<Long>,
+    castPositionState: androidx.compose.runtime.State<Long>,
+    sliderPositionState: androidx.compose.runtime.MutableState<Long?>,
+    sleepTimerTimeLeftState: androidx.compose.runtime.State<Long>,
+    isCasting: Boolean,
+    effectiveIsPlaying: Boolean,
+    isListenTogetherGuest: Boolean,
+    sliderStyle: SliderStyle,
+    squigglySlider: Boolean,
+    useNewPlayerDesign: Boolean,
+    showAudioQualityBadge: Boolean,
+    sleepTimerEnabled: Boolean,
+    audioQuality: AudioQuality,
+    playerBackground: PlayerBackgroundStyle,
+    useDarkTheme: Boolean,
+    textButtonColor: Color,
+    textBackgroundColor: Color,
+    onSeekTo: (Long) -> Unit,
+    onShowMediaInfo: (String) -> Unit,
+) {
+    val sliderPosition = sliderPositionState.value
+    val effectivePosition = if (isCasting) castPositionState.value else positionState.value
+    val duration = durationState.value
+    val currentDisplayPos = sliderPosition ?: effectivePosition
+
+    when (sliderStyle) {
+        SliderStyle.DEFAULT -> {
+            Slider(
+                value = currentDisplayPos.toFloat(),
+                valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
+                onValueChange = {
+                    if (!isListenTogetherGuest) {
+                        sliderPositionState.value = it.toLong()
+                    }
+                },
+                onValueChangeFinished = {
+                    if (!isListenTogetherGuest) {
+                        sliderPositionState.value?.let(onSeekTo)
+                        sliderPositionState.value = null
+                    }
+                },
+                enabled = !isListenTogetherGuest,
+                colors = PlayerSliderColors.getSliderColors(
+                    activeColor = if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f),
+                    playerBackground = playerBackground,
+                    useDarkTheme = useDarkTheme
+                ),
+                modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+            )
+        }
+
+        SliderStyle.WAVY -> {
+            if (squigglySlider) {
+                SquigglySlider(
+                    value = currentDisplayPos.toFloat(),
+                    valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
+                    onValueChange = {
+                        sliderPositionState.value = it.toLong()
+                    },
+                    onValueChangeFinished = {
+                        sliderPositionState.value?.let(onSeekTo)
+                        sliderPositionState.value = null
+                    },
+                    modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+                    colors = PlayerSliderColors.getSliderColors(
+                        activeColor = if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f),
+                        playerBackground = playerBackground,
+                        useDarkTheme = useDarkTheme
+                    ),
+                    isPlaying = effectiveIsPlaying,
+                )
+            } else {
+                WavySlider(
+                    value = currentDisplayPos.toFloat(),
+                    valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
+                    onValueChange = {
+                        sliderPositionState.value = it.toLong()
+                    },
+                    onValueChangeFinished = {
+                        sliderPositionState.value?.let(onSeekTo)
+                        sliderPositionState.value = null
+                    },
+                    colors = PlayerSliderColors.getSliderColors(
+                        activeColor = if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f),
+                        playerBackground = playerBackground,
+                        useDarkTheme = useDarkTheme
+                    ),
+                    modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+                    isPlaying = effectiveIsPlaying
+                )
+            }
+        }
+
+        SliderStyle.SLIM -> {
+            val trackInteractionSource = remember { MutableInteractionSource() }
+            val isTrackDragged by trackInteractionSource.collectIsDraggedAsState()
+            val isTrackPressed by trackInteractionSource.collectIsPressedAsState()
+            val isTrackActive = (isTrackDragged || isTrackPressed) && !useNewPlayerDesign
+
+            val trackHeight by animateDpAsState(
+                targetValue = if (isTrackActive) 16.dp else 10.dp,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "trackHeight"
+            )
+
+            Slider(
+                value = currentDisplayPos.toFloat(),
+                valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
+                onValueChange = {
+                    if (!isListenTogetherGuest) {
+                        sliderPositionState.value = it.toLong()
+                    }
+                },
+                onValueChangeFinished = {
+                    if (!isListenTogetherGuest) {
+                        sliderPositionState.value?.let(onSeekTo)
+                        sliderPositionState.value = null
+                    }
+                },
+                enabled = !isListenTogetherGuest,
+                interactionSource = trackInteractionSource,
+                thumb = { Spacer(modifier = Modifier.size(0.dp)) },
+                track = { sliderState ->
+                    PlayerSliderTrack(
+                        sliderState = sliderState,
+                        trackHeight = trackHeight,
+                        colors = PlayerSliderColors.getSliderColors(
+                            activeColor = if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f),
+                            playerBackground = playerBackground,
+                            useDarkTheme = useDarkTheme
+                        )
+                    )
+                },
+                modifier = Modifier.padding(horizontal = PlayerHorizontalPadding)
+            )
+        }
+    }
+
+    Spacer(Modifier.height(4.dp))
+
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PlayerHorizontalPadding + 4.dp),
+    ) {
+        Text(
+            text = makeTimeString(currentDisplayPos),
+            style = MaterialTheme.typography.labelMedium,
+            color = textBackgroundColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        if (!useNewPlayerDesign && (showAudioQualityBadge || sleepTimerEnabled)) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(textBackgroundColor.copy(alpha = 0.08f))
+                    .border(
+                        width = 0.5.dp,
+                        color = textBackgroundColor.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(4.dp)
+                    )
+                    .clickable(enabled = !sleepTimerEnabled) {
+                        onShowMediaInfo(mediaMetadataId)
+                    }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                AnimatedContent(
+                    targetState = sleepTimerEnabled,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(300)) togetherWith
+                            fadeOut(animationSpec = tween(300))
+                    },
+                    label = "QualityTimerSwitcher"
+                ) { isTimerActive ->
+                    if (isTimerActive) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.sleep_timer),
+                                contentDescription = null,
+                                tint = textBackgroundColor.copy(alpha = 0.8f),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = makeTimeString(sleepTimerTimeLeftState.value.coerceAtLeast(0)),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.5.sp
+                                ),
+                                color = textBackgroundColor.copy(alpha = 0.8f),
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val animatedRotation = if (effectiveIsPlaying) {
+                                val infiniteTransition = rememberInfiniteTransition(label = "QualityIconTransition")
+                                infiniteTransition.animateFloat(
+                                    initialValue = 0f,
+                                    targetValue = 360f,
+                                    animationSpec = infiniteRepeatable(
+                                        animation = tween(2000, easing = LinearEasing),
+                                        repeatMode = RepeatMode.Restart
+                                    ),
+                                    label = "QualityIconRotation"
+                                ).value
+                            } else {
+                                0f
+                            }
+
+                            val iconBrush = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    textBackgroundColor.copy(alpha = 1.0f),
+                                    Color.Transparent
+                                )
+                            )
+
+                            Icon(
+                                painter = painterResource(R.drawable.stream_old_player),
+                                contentDescription = null,
+                                tint = Color.Unspecified,
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .graphicsLayer(alpha = 0.99f)
+                                    .drawWithCache {
+                                        onDrawWithContent {
+                                            drawContent()
+                                            rotate(animatedRotation) {
+                                                drawRect(iconBrush, blendMode = BlendMode.SrcIn)
+                                            }
+                                        }
+                                    }
+                            )
+                            Text(
+                                text = when (audioQuality) {
+                                    AudioQuality.AUTO -> stringResource(R.string.audio_quality_auto)
+                                    AudioQuality.HIGH -> stringResource(R.string.audio_quality_high)
+                                    AudioQuality.LOW -> stringResource(R.string.audio_quality_low)
+                                }.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.5.sp
+                                ),
+                                color = textBackgroundColor.copy(alpha = 0.8f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = if (duration != C.TIME_UNSET) makeTimeString(duration) else "",
+            style = MaterialTheme.typography.labelMedium,
+            color = textBackgroundColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }

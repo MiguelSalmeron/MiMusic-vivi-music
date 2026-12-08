@@ -377,7 +377,11 @@ fun ThemeControls(
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                 contentPadding = PaddingValues(horizontal = 4.dp)
             ) {
-                items(PaletteColors) { palette ->
+                items(
+                    items = PaletteColors,
+                    key = { it.nameRes },
+                    contentType = { "palette" },
+                ) { palette ->
                     val isDynamicPalette = palette.seedColor == Color.Transparent
                     val isSelected = if (isDynamicPalette) {
                         selectedThemeColor == DefaultThemeColor

@@ -56,6 +56,7 @@ class InnerTube {
 
     var proxy: Proxy? = null
         set(value) {
+            if (field == value) return
             field = value
             httpClient.close()
             httpClient = createClient()
@@ -65,6 +66,7 @@ class InnerTube {
 
     var ipVersion: IpVersion = IpVersion.AUTO
         set(value) {
+            if (field == value) return
             field = value
             httpClient.close()
             httpClient = createClient()
@@ -91,15 +93,21 @@ class InnerTube {
 
         // Enhanced network configuration for better performance
         engine {
+            val sharedClient = InnerTubeNetworkConfig.okHttpClient
+            if (sharedClient != null) {
+                preconfigured = sharedClient
+            }
             config {
-                // Connection pool settings for better connection reuse
-                connectionPool(
-                    okhttp3.ConnectionPool(
-                        10, // maxIdleConnections
-                        5, // keepAliveDuration
-                        java.util.concurrent.TimeUnit.MINUTES
+                // Connection pool settings for better connection reuse when standalone
+                if (sharedClient == null) {
+                    connectionPool(
+                        okhttp3.ConnectionPool(
+                            10, // maxIdleConnections
+                            5, // keepAliveDuration
+                            java.util.concurrent.TimeUnit.MINUTES
+                        )
                     )
-                )
+                }
                 
                 // Timeout configurations
                 connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)

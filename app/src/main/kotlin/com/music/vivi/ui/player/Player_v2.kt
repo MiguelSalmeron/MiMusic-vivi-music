@@ -156,9 +156,10 @@ fun PlayerV2(
         }
     }
     
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
-    var sliderPosition by remember { mutableStateOf<Long?>(null) }
+    val positionState = remember { mutableLongStateOf(0L) }
+    val durationState = remember { mutableLongStateOf(0L) }
+    val sliderPositionState = remember { mutableStateOf<Long?>(null) }
+    val lyricsPositionProvider = remember { { sliderPositionState.value ?: positionState.longValue } }
 
     val audioManager = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
     val maxSystemVolume = remember { audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() }
@@ -254,12 +255,12 @@ fun PlayerV2(
     LaunchedEffect(isPlaying, isCasting) {
         if (!isCasting && isPlaying) {
             while (isActive) {
-                delay(100)
-                if (sliderPosition == null) {
+                if (sliderPositionState.value == null) {
                     val rawDuration = playerConnection.player.duration
-                    position = playerConnection.player.currentPosition.coerceAtLeast(0L)
-                    duration = if (rawDuration == C.TIME_UNSET || rawDuration < 0) 0L else rawDuration
+                    positionState.longValue = playerConnection.player.currentPosition.coerceAtLeast(0L)
+                    durationState.longValue = if (rawDuration == C.TIME_UNSET || rawDuration < 0) 0L else rawDuration
                 }
+                delay(250)
             }
         }
     }
@@ -268,18 +269,18 @@ fun PlayerV2(
     LaunchedEffect(mediaMetadata?.id) {
         if (!isCasting) {
             val rawDuration = playerConnection.player.duration
-            position = playerConnection.player.currentPosition.coerceAtLeast(0L)
-            duration = if (rawDuration == C.TIME_UNSET || rawDuration < 0) 0L else rawDuration
+            positionState.longValue = playerConnection.player.currentPosition.coerceAtLeast(0L)
+            durationState.longValue = if (rawDuration == C.TIME_UNSET || rawDuration < 0) 0L else rawDuration
         }
     }
 
     // Sync cast position+duration when casting, with a debounce after manual seeks
     LaunchedEffect(isCasting, castPosition, castDuration) {
-        if (isCasting && sliderPosition == null) {
+        if (isCasting && sliderPositionState.value == null) {
             val timeSinceManualSeek = System.currentTimeMillis() - lastManualSeekTime
             if (timeSinceManualSeek > 1500) {
-                position = castPosition
-                if (castDuration > 0) duration = castDuration
+                positionState.longValue = castPosition
+                if (castDuration > 0) durationState.longValue = castDuration
             }
         }
     }
@@ -425,16 +426,18 @@ fun PlayerV2(
                                         }
                                     } else {
                                         AsyncImage(
-                                            model = mediaMetadata?.thumbnailUrl?.resize(1200, 1200),
+                                            model = mediaMetadata?.thumbnailUrl?.resize(800, 800),
                                             contentDescription = "Cover Art",
                                             modifier = Modifier.fillMaxSize(),
                                             contentScale = ContentScale.Crop
                                         )
-                                        PlayerV2Canvas(
-                                            mediaMetadata = mediaMetadata,
-                                            isPlaying = isPlaying,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
+                                        if (state.isExpanded) {
+                                            PlayerV2Canvas(
+                                                mediaMetadata = mediaMetadata,
+                                                isPlaying = isPlaying,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
                                     }
                                 }
                                 
@@ -583,15 +586,10 @@ fun PlayerV2(
                                             }
                                         } else {
                                             AsyncImage(
-                                                model = mediaMetadata?.thumbnailUrl?.resize(1200, 1200),
+                                                model = mediaMetadata?.thumbnailUrl?.resize(256, 256),
                                                 contentDescription = "Cover Art",
                                                 modifier = Modifier.fillMaxSize(),
                                                 contentScale = ContentScale.Crop
-                                            )
-                                            PlayerV2Canvas(
-                                                mediaMetadata = mediaMetadata,
-                                                isPlaying = isPlaying,
-                                                modifier = Modifier.fillMaxSize()
                                             )
                                         }
                                     }
@@ -702,7 +700,7 @@ fun PlayerV2(
                                         LyricsV2(
                                             mediaMetadata = mediaMetadata,
                                             showLyrics = true,
-                                            positionProvider = { sliderPosition ?: position }
+                                            positionProvider = lyricsPositionProvider
                                         )
                                     } else {
                                         QueueV2(
@@ -737,67 +735,25 @@ fun PlayerV2(
                             )
                             .padding(horizontal = 24.dp)
                     ) {
-                        // Apple Music Timeline Slider
-                    val currentPos = sliderPosition ?: position
-                    
-                    val trackInteractionSource = remember { MutableInteractionSource() }
-                    val isTrackDragged by trackInteractionSource.collectIsDraggedAsState()
-                    val isTrackPressed by trackInteractionSource.collectIsPressedAsState()
-                    val isTrackActive = isTrackDragged || isTrackPressed
-                    
-                    val trackHeight by animateDpAsState(
-                        targetValue = if (isTrackActive) 12.dp else 6.dp,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
-                        label = "trackScale"
-                    )
-                    
-                    Slider(
-                        value = currentPos.toFloat(),
-                        valueRange = 0f..(if (duration == androidx.media3.common.C.TIME_UNSET) 0f else duration.toFloat()),
-                        onValueChange = { value ->
-                            if (!isListenTogetherGuest) {
-                                sliderPosition = value.toLong()
+                    // Apple Music Timeline Slider (isolated composable to prevent PlayerV2 recomposition)
+                    PlayerV2ProgressSection(
+                        positionState = positionState,
+                        durationState = durationState,
+                        sliderPositionState = sliderPositionState,
+                        isListenTogetherGuest = isListenTogetherGuest,
+                        playerBackground = playerBackground,
+                        adaptivePrimary = adaptivePrimary,
+                        adaptiveSecondary = adaptiveSecondary,
+                        onSeekTo = { pos ->
+                            if (isCasting) {
+                                castHandler?.seekTo(pos)
+                                lastManualSeekTime = System.currentTimeMillis()
+                            } else {
+                                playerConnection.player.seekTo(pos)
                             }
+                            positionState.longValue = pos
                         },
-                        onValueChangeFinished = {
-                            if (!isListenTogetherGuest) {
-                                sliderPosition?.let { pos ->
-                                    if (isCasting) {
-                                        castHandler?.seekTo(pos)
-                                        lastManualSeekTime = System.currentTimeMillis()
-                                    } else {
-                                        playerConnection.player.seekTo(pos)
-                                    }
-                                    position = pos
-                                    sliderPosition = null
-                                }
-                            }
-                        },
-                        enabled = !isListenTogetherGuest,
-                        interactionSource = trackInteractionSource,
-                        thumb = { Spacer(modifier = Modifier.size(0.dp)) },
-                        track = { sliderState ->
-                            PlayerSliderTrack(
-                                sliderState = sliderState,
-                                trackHeight = trackHeight,
-                                colors = PlayerSliderColors.getSliderColors(
-                                    activeColor = adaptivePrimary.copy(alpha = 0.8f),
-                                    playerBackground = playerBackground,
-                                    useDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
-                                )
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp), // Align with internal slider padding
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(makeTimeString(currentPos), color = adaptiveSecondary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        Text("-" + makeTimeString(maxOf(0L, duration - currentPos)), color = adaptiveSecondary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                    }
                 
                     Spacer(modifier = Modifier.height(16.dp))
                 
@@ -1021,5 +977,73 @@ fun PlayerV2(
         if (showAudioDeviceBottomSheet) {
             AudioDeviceBottomSheet(onDismiss = { showAudioDeviceBottomSheet = false })
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerV2ProgressSection(
+    positionState: androidx.compose.runtime.State<Long>,
+    durationState: androidx.compose.runtime.State<Long>,
+    sliderPositionState: androidx.compose.runtime.MutableState<Long?>,
+    isListenTogetherGuest: Boolean,
+    playerBackground: PlayerBackgroundStyle,
+    adaptivePrimary: Color,
+    adaptiveSecondary: Color,
+    onSeekTo: (Long) -> Unit,
+) {
+    val position = positionState.value
+    val duration = durationState.value
+    val currentPos = sliderPositionState.value ?: position
+
+    val trackInteractionSource = remember { MutableInteractionSource() }
+    val isTrackDragged by trackInteractionSource.collectIsDraggedAsState()
+    val isTrackPressed by trackInteractionSource.collectIsPressedAsState()
+    val isTrackActive = isTrackDragged || isTrackPressed
+
+    val trackHeight by animateDpAsState(
+        targetValue = if (isTrackActive) 12.dp else 6.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+        label = "trackScale"
+    )
+
+    Slider(
+        value = currentPos.toFloat(),
+        valueRange = 0f..(if (duration == androidx.media3.common.C.TIME_UNSET) 0f else duration.toFloat()),
+        onValueChange = { value ->
+            if (!isListenTogetherGuest) {
+                sliderPositionState.value = value.toLong()
+            }
+        },
+        onValueChangeFinished = {
+            if (!isListenTogetherGuest) {
+                sliderPositionState.value?.let(onSeekTo)
+                sliderPositionState.value = null
+            }
+        },
+        enabled = !isListenTogetherGuest,
+        interactionSource = trackInteractionSource,
+        thumb = { Spacer(modifier = Modifier.size(0.dp)) },
+        track = { sliderState ->
+            PlayerSliderTrack(
+                sliderState = sliderState,
+                trackHeight = trackHeight,
+                colors = PlayerSliderColors.getSliderColors(
+                    activeColor = adaptivePrimary.copy(alpha = 0.8f),
+                    playerBackground = playerBackground,
+                    useDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
+                )
+            )
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(makeTimeString(currentPos), color = adaptiveSecondary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        Text("-" + makeTimeString(maxOf(0L, duration - currentPos)), color = adaptiveSecondary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
     }
 }

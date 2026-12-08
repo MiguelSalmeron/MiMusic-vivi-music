@@ -801,7 +801,10 @@ fun BlockedUsersDialog(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(blockedUsernames.toList()) { username ->
+                    items(
+                        items = blockedUsernames.toList(),
+                        key = { it },
+                    ) { username ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier

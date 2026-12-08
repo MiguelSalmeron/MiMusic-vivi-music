@@ -186,7 +186,10 @@ fun PlayerMenu(
         ListDialog(
             onDismiss = { showSelectArtistDialog = false },
         ) {
-            items(artists) { artist ->
+            items(
+                items = artists.distinctBy { it.id ?: it.name },
+                key = { it.id ?: it.name },
+            ) { artist ->
                 Box(
                     contentAlignment = Alignment.CenterStart,
                     modifier =
@@ -1525,7 +1528,10 @@ fun ListenTogetherDialog(
                         Spacer(modifier = Modifier.height(8.dp))
                     }
                     
-                    items(pendingJoinRequests) { request ->
+                    items(
+                        items = pendingJoinRequests.distinctBy { it.userId },
+                        key = { it.userId },
+                    ) { request ->
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1611,7 +1617,10 @@ fun ListenTogetherDialog(
                         Spacer(modifier = Modifier.height(8.dp))
                     }
 
-                    items(pendingSuggestions) { suggestion ->
+                    items(
+                        items = pendingSuggestions.distinctBy { it.suggestionId },
+                        key = { it.suggestionId },
+                    ) { suggestion ->
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()

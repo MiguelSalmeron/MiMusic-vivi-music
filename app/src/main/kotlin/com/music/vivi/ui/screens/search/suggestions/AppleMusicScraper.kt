@@ -6,6 +6,7 @@
 package com.music.vivi.ui.screens.search.suggestions
 
 import android.util.Log
+import com.music.vivi.utils.SharedNetwork
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -16,7 +17,7 @@ object AppleMusicScraper {
     private const val TAG = "AppleMusicScraper"
 
     private val client by lazy {
-        OkHttpClient.Builder()
+        SharedNetwork.baseClient.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()

@@ -5,6 +5,7 @@
 
 package com.music.vivi.api
 
+import com.music.vivi.utils.SharedNetwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -22,7 +23,7 @@ import kotlinx.serialization.json.*
 import timber.log.Timber
 
 object OpenRouterStreamingService {
-    private val client = OkHttpClient.Builder()
+    private val client = SharedNetwork.baseClient.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)

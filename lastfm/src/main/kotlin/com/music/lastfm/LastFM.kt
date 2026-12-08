@@ -26,6 +26,9 @@ object LastFM {
 
     private val client by lazy {
         HttpClient(OkHttp) {
+            engine {
+                LastFMNetworkConfig.okHttpClient?.let { preconfigured = it }
+            }
             install(ContentNegotiation) {
                 json(json)
             }

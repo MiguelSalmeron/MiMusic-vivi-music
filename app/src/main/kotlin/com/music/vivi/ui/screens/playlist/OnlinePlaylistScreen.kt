@@ -345,7 +345,11 @@ fun OnlinePlaylistScreen(
                                     .fillMaxWidth()
                                     .animateItem()
                             ) {
-                                items(relatedItems) { item ->
+                                items(
+                                    items = relatedItems.distinctBy { "${it::class.simpleName}_${it.id}" },
+                                    key = { "${it::class.simpleName}_${it.id}" },
+                                    contentType = { it::class.simpleName },
+                                ) { item ->
                                     YouTubeGridItem(
                                         item = item,
                                         modifier = Modifier

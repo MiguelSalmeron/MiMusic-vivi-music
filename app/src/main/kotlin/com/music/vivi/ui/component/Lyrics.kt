@@ -237,7 +237,8 @@ private const val LYRICS_STAGGER_DELAY_MAX_MS = 200
 fun Lyrics(
     sliderPositionProvider: () -> Long?,
     modifier: Modifier = Modifier,
-    showLyrics: Boolean
+    showLyrics: Boolean,
+    isSeekingProvider: () -> Boolean = { sliderPositionProvider() != null },
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val database = LocalDatabase.current
@@ -285,6 +286,7 @@ fun Lyrics(
     val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
     val lyricsEntity by playerConnection.currentLyrics.collectAsStateWithLifecycle(initialValue = null)
     val currentSong by playerConnection.currentSong.collectAsStateWithLifecycle(initialValue = null)
+    val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
     val lyrics = remember(lyricsEntity) { lyricsEntity?.lyrics?.trim() }
 
     val playerBackground by rememberEnumPreference(
@@ -760,43 +762,45 @@ fun Lyrics(
         lastMainMaxSeen = -1
     }
 
-    LaunchedEffect(lyrics, lines, lyricsAnimationStyle) {
+    LaunchedEffect(lyrics, lines, lyricsAnimationStyle, showLyrics, isPlaying, isAppMinimized) {
         if (lyrics.isNullOrEmpty() || !lyrics.startsWith("[")) {
             currentLineIndex = -1
             activeLineIndices = emptySet()
             return@LaunchedEffect
         }
+        if (!showLyrics || isAppMinimized) return@LaunchedEffect
+
+        val lyricsOffset = currentSong?.song?.lyricsOffset ?: 0
         if (lyricsAnimationStyle == LyricsAnimationStyle.METRO_LYRICS) {
             var lastPlayerPos = playerConnection.player.currentPosition
             var lastUpdateTime = System.currentTimeMillis()
             val hasWordTimings = lines.any { !it.words.isNullOrEmpty() }
-            
-            while (isActive) {
-                withFrameNanos { _ -> }
+
+            fun updateMetroStep() {
                 val now = System.currentTimeMillis()
                 val sliderPosition = sliderPositionProvider()
-                isSeeking = sliderPosition != null
-                
-                val position = if (isSeeking) {
-                    sliderPosition!!
+                val seekingNow = isSeekingProvider()
+                isSeeking = seekingNow
+
+                val position = if (sliderPosition != null) {
+                    sliderPosition
                 } else {
                     val playerPos = playerConnection.player.currentPosition
-                    val isPlaying = playerConnection.player.isPlaying
-                    if (playerPos != lastPlayerPos || !isPlaying) {
+                    val playingNow = playerConnection.player.isPlaying
+                    if (playerPos != lastPlayerPos || !playingNow) {
                         lastPlayerPos = playerPos
                         lastUpdateTime = now
                     }
                     val elapsed = now - lastUpdateTime
-                    lastPlayerPos + (if (isPlaying) elapsed else 0L)
+                    lastPlayerPos + (if (playingNow) elapsed else 0L)
                 }
-                
+
                 currentPlaybackPosition = position
-                val lyricsOffset = currentSong?.song?.lyricsOffset ?: 0
                 val effectivePosition = position + lyricsOffset
-                
+
                 val initialActiveIndices = findActiveLineIndices(lines, effectivePosition)
                 val scrollActiveIndicesRaw = findActiveLineIndices(lines, effectivePosition + (if (hasWordTimings) 0L else 250L))
-                
+
                 val scrollActiveIndices = scrollActiveIndicesRaw.toMutableSet()
                 for (i in scrollActiveIndicesRaw) {
                     if (lines.getOrNull(i)?.isBackground == true) {
@@ -808,7 +812,7 @@ fun Lyrics(
                         }
                     }
                 }
-                
+
                 val newActiveIndices = initialActiveIndices.toMutableSet()
                 for (i in initialActiveIndices) {
                     if (lines.getOrNull(i)?.isBackground == true) {
@@ -822,14 +826,20 @@ fun Lyrics(
                 }
 
                 val scrollMax = scrollActiveIndices
-                    .filter { !it.let { lines[it].isBackground } }
-                    .maxOrNull() ?: (scrollActiveIndices.maxOrNull() ?: -1)
+                    .firstOrNull { !lines[it].isBackground }
+                    ?.let {
+                        var maxIdx = it
+                        for (idx in scrollActiveIndices) {
+                            if (!lines[idx].isBackground && idx > maxIdx) maxIdx = idx
+                        }
+                        maxIdx
+                    } ?: (scrollActiveIndices.maxOrNull() ?: -1)
 
                 val isCurrentTargetStillActive = scrollTargetIndex in scrollActiveIndices
                 val anyStillActive = scrollActiveIndices.isNotEmpty()
 
                 val shouldScroll = when {
-                    isSeeking -> true
+                    seekingNow -> true
                     !isCurrentTargetStillActive && anyStillActive && scrollMax > scrollTargetIndex -> true
                     !isCurrentTargetStillActive && !anyStillActive && previousScrollActiveIndices.isNotEmpty() -> true
                     scrollTargetIndex == -1 && anyStillActive -> true
@@ -839,37 +849,72 @@ fun Lyrics(
 
                 if (shouldScroll) {
                     val targetToScroll = when {
-                        isSeeking -> scrollMax
+                        seekingNow -> scrollMax
                         !isCurrentTargetStillActive && anyStillActive -> scrollMax
                         !isCurrentTargetStillActive && !anyStillActive -> {
                             (lastMainMaxSeen + 1 until lines.size).firstOrNull {
-                                !it.let { lines[it].isBackground }
+                                !lines[it].isBackground
                             } ?: scrollTargetIndex
                         }
                         else -> scrollMax
                     }
-                    if (targetToScroll != -1 && (isSeeking || targetToScroll > scrollTargetIndex)) {
+                    if (targetToScroll != -1 && (seekingNow || targetToScroll > scrollTargetIndex)) {
                         scrollTargetIndex = targetToScroll
                     }
                 }
-                
+
                 if (scrollMax > lastMainMaxSeen && scrollMax != -1) {
                     lastMainMaxSeen = scrollMax
                 }
-                
+
                 previousScrollActiveIndices = scrollActiveIndices
-                activeLineIndices = newActiveIndices
-                currentLineIndex = scrollMax
+                if (activeLineIndices != newActiveIndices) activeLineIndices = newActiveIndices
+                if (currentLineIndex != scrollMax) currentLineIndex = scrollMax
+            }
+
+            updateMetroStep()
+            if (!isPlaying) {
+                snapshotFlow { sliderPositionProvider() }.collect {
+                    updateMetroStep()
+                }
+            } else {
+                while (isActive) {
+                    if (hasWordTimings) {
+                        withFrameNanos { _ -> }
+                    } else {
+                        delay(120L)
+                    }
+                    updateMetroStep()
+                }
             }
         } else {
-            while (isActive) {
+            val hasWordTimings = lines.any { !it.words.isNullOrEmpty() }
+            fun updateStandardStep() {
                 val sliderPosition = sliderPositionProvider()
-                isSeeking = sliderPosition != null
+                isSeeking = isSeekingProvider()
                 val position = sliderPosition ?: playerConnection.player.currentPosition
-                currentPlaybackPosition = position
-                val lyricsOffset = currentSong?.song?.lyricsOffset ?: 0
-                currentLineIndex = findCurrentLineIndex(lines, position + lyricsOffset)
-                delay(if (isSeeking || playerConnection.player.isPlaying) 16 else 100)
+                if (hasWordTimings || isSeeking) {
+                    currentPlaybackPosition = position
+                } else if (kotlin.math.abs(currentPlaybackPosition - position) >= 150L) {
+                    currentPlaybackPosition = position
+                }
+                val newLineIndex = findCurrentLineIndex(lines, position + lyricsOffset)
+                if (currentLineIndex != newLineIndex) {
+                    currentLineIndex = newLineIndex
+                }
+            }
+
+            updateStandardStep()
+            if (!isPlaying) {
+                snapshotFlow { sliderPositionProvider() }.collect {
+                    updateStandardStep()
+                }
+            } else {
+                val intervalMs = if (hasWordTimings) 50L else 150L
+                while (isActive) {
+                    delay(intervalMs)
+                    updateStandardStep()
+                }
             }
         }
     }
@@ -1797,7 +1842,7 @@ fun Lyrics(
                                 this.scaleX = scale * bgScale
                                 this.scaleY = scale * bgScale
                             }
-                            .blur(blurRadius.dp),
+                            .then(if (blurRadius > 0.25f) Modifier.blur(blurRadius.dp) else Modifier),
                         horizontalAlignment = agentAlignment
                     ) {
                         // Use time-based active check to sync both main and background lines with same timestamp

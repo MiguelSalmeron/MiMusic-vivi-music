@@ -374,7 +374,11 @@ fun TopArtistsSection(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            items(artists) { artist ->
+            items(
+                items = artists.distinctBy { "${it.rank}_${it.name}" },
+                key = { "artist_${it.rank}_${it.name}" },
+                contentType = { "suggestion_artist" },
+            ) { artist ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(100.dp).clickable { onArtistClick(artist) }) {
                     Box(contentAlignment = Alignment.BottomEnd) {
                         SubcomposeAsyncImage(
@@ -429,7 +433,11 @@ fun TrendingAlbumsSection(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            items(albums) { album ->
+            items(
+                items = albums.distinctBy { "${it.rank}_${it.title}_${it.artist}" },
+                key = { "album_${it.rank}_${it.title}" },
+                contentType = { "suggestion_album" },
+            ) { album ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(120.dp).clickable { onAlbumClick(album) }) {
                     Box(contentAlignment = Alignment.BottomEnd) {
                         SubcomposeAsyncImage(
@@ -621,7 +629,11 @@ fun YouTubeLatestAlbumsSection(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            items(albums) { album ->
+            items(
+                items = albums.distinctBy { it.id },
+                key = { it.id },
+                contentType = { "yt_album" },
+            ) { album ->
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier

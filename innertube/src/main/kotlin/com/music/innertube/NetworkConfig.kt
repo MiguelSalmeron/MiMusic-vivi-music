@@ -54,6 +54,7 @@ object NetworkConfig {
         }
 
         engine {
+            InnerTubeNetworkConfig.okHttpClient?.let { preconfigured = it }
             config {
                 // Timeout configurations
                 connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)

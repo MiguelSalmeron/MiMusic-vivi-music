@@ -20,8 +20,11 @@ import android.media.AudioManager
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.LoudnessEnhancer
 import android.net.ConnectivityManager
+import android.app.KeyguardManager
 import android.os.Binder
 import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
 import androidx.datastore.preferences.core.edit
@@ -102,6 +105,7 @@ import com.music.vivi.constants.EnableLastFMScrobblingKey
 import com.music.vivi.constants.HideExplicitKey
 import com.music.vivi.constants.HideVideoSongsKey
 import com.music.vivi.constants.HistoryDuration
+import com.music.vivi.constants.LockScreenArtworkKey
 import com.music.vivi.constants.LastFMUseNowPlaying
 import com.music.vivi.constants.MediaSessionConstants.CommandToggleLike
 import com.music.vivi.constants.MediaSessionConstants.CommandToggleRepeatMode
@@ -184,6 +188,7 @@ import com.music.vivi.utils.reportException
 import com.music.vivi.utils.ViviPrefCache
 import com.music.vivi.widget.vivimusicWidgetManager
 import com.music.vivi.widget.MusicWidgetReceiver
+import com.music.vivi.widget.TurntableWidgetReceiver
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -330,6 +335,10 @@ class MusicService :
     private var cachedAudioOffload = false
     private var cachedCrossfadeEnabled = false
     private var cachedStopMusicOnTaskClear = false
+    private var cachedLockScreenArtwork = true
+
+    private var lockScreenLaunchJob: Job? = null
+    private var lastPausedElapsedMs: Long = 0L
 
     private var queueSaveJob: Job? = null
     private var persistenceWriteJob: Job? = null
@@ -486,13 +495,19 @@ class MusicService :
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> {
+                    lockScreenLaunchJob?.cancel()
+                    LockScreenActivity.resetLockCycleDismissal()
                     if (!player.isPlaying) {
                         scope.launch(Dispatchers.IO) {
                             discordRpc?.closeRPC()
                         }
                     }
+                    if (isLockScreenPlaybackEligible()) {
+                        scheduleLockScreenOnScreenOff()
+                    }
                 }
                 Intent.ACTION_SCREEN_ON -> {
+                    lockScreenLaunchJob?.cancel()
                     if (player.isPlaying) {
                         scope.launch {
                             currentSong.value?.let { song ->
@@ -500,10 +515,55 @@ class MusicService :
                             }
                         }
                     }
+                    maybeShowLockScreen()
+                }
+                Intent.ACTION_USER_PRESENT -> {
+                    lockScreenLaunchJob?.cancel()
+                    LockScreenActivity.resetLockCycleDismissal()
                 }
             }
         }
     }
+
+    private fun isLockScreenPlaybackEligible(): Boolean {
+        if (!cachedLockScreenArtwork || !playerInitialized.value) return false
+        if (player.mediaItemCount == 0) return false
+        val state = player.playbackState
+        if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) return false
+        if (player.isPlaying || (player.playWhenReady && state == Player.STATE_BUFFERING)) {
+            return true
+        }
+        return lastPausedElapsedMs > 0L &&
+            (SystemClock.elapsedRealtime() - lastPausedElapsedMs) <= LOCK_SCREEN_PAUSE_GRACE_MS
+    }
+
+    private fun scheduleLockScreenOnScreenOff() {
+        lockScreenLaunchJob?.cancel()
+        lockScreenLaunchJob = scope.launch {
+            val power = getSystemService(PowerManager::class.java)
+            val keyguard = getSystemService(KeyguardManager::class.java) ?: return@launch
+            for (delayMs in LOCK_SCREEN_OFF_RETRY_DELAYS_MS) {
+                if (delayMs > 0L) delay(delayMs)
+                if (power?.isInteractive == true) break
+                if (!isLockScreenPlaybackEligible()) break
+                if (LockScreenActivity.isVisible || LockScreenActivity.dismissedForCurrentLockCycle) break
+                if (keyguard.isKeyguardLocked) {
+                    LockScreenActivity.show(this@MusicService)
+                    break
+                }
+            }
+        }
+    }
+
+    private fun maybeShowLockScreen() {
+        if (!isLockScreenPlaybackEligible()) return
+        if (LockScreenActivity.dismissedForCurrentLockCycle) return
+        val keyguard = getSystemService(KeyguardManager::class.java) ?: return
+        if (!keyguard.isKeyguardLocked) return
+        LockScreenActivity.show(this)
+    }
+
+    fun isCurrentSongLiked(): Boolean = currentSong.value?.song?.liked == true
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -536,6 +596,7 @@ class MusicService :
         cachedAudioOffload = ViviPrefCache.get(AudioOffload) ?: false
         cachedCrossfadeEnabled = ViviPrefCache.get(CrossfadeEnabledKey) ?: false
         cachedStopMusicOnTaskClear = ViviPrefCache.get(StopMusicOnTaskClearKey) ?: false
+        cachedLockScreenArtwork = ViviPrefCache.get(LockScreenArtworkKey) ?: true
 
         // Keep values synchronized with future changes asynchronously
         scope.launch {
@@ -549,6 +610,7 @@ class MusicService :
                 cachedAudioOffload = prefs[AudioOffload] ?: false
                 cachedCrossfadeEnabled = prefs[CrossfadeEnabledKey] ?: false
                 cachedStopMusicOnTaskClear = prefs[StopMusicOnTaskClearKey] ?: false
+                cachedLockScreenArtwork = prefs[LockScreenArtworkKey] ?: true
             }
         }
 
@@ -613,8 +675,13 @@ class MusicService :
         val screenStateFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         registerReceiver(screenStateReceiver, screenStateFilter)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(android.app.NotificationManager::class.java)
+                ?.deleteNotificationChannel("lock_screen_artwork")
+        }
 
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, null)
 
@@ -773,6 +840,7 @@ class MusicService :
         }
 
         currentSong.debounce(50).collect(scope) { song ->
+            LockScreenActivity.liked = song?.song?.liked == true
             updateNotification()
             updateWidgetUI(player.isPlaying)
             if (song != null) {
@@ -2152,6 +2220,10 @@ class MusicService :
 
         if (playbackState == Player.STATE_READY) {
             consecutivePlaybackErr = 0
+            if (player.isPlaying) {
+                lastPausedElapsedMs = 0L
+            }
+            maybeShowLockScreen()
             retryCount = 0
             waitingForNetworkConnection.value = false
             retryJob?.cancel()
@@ -2165,6 +2237,7 @@ class MusicService :
         }
 
         if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+            lastPausedElapsedMs = 0L
             scrobbleManager?.onSongStop()
         }
     }
@@ -2177,7 +2250,13 @@ class MusicService :
         }
 
         if (playWhenReady) {
+            lastPausedElapsedMs = 0L
             startService(Intent(this, MusicService::class.java))
+        } else if (player.mediaItemCount > 0 &&
+            player.playbackState != Player.STATE_IDLE &&
+            player.playbackState != Player.STATE_ENDED
+        ) {
+            lastPausedElapsedMs = SystemClock.elapsedRealtime()
         }
 
         if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
@@ -2234,8 +2313,16 @@ class MusicService :
         if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED)) {
             updateWidgetUI(player.isPlaying)
             if (player.isPlaying) {
+                lastPausedElapsedMs = 0L
                 startWidgetUpdates()
             } else {
+                if (player.mediaItemCount > 0 &&
+                    player.playbackState != Player.STATE_IDLE &&
+                    player.playbackState != Player.STATE_ENDED &&
+                    lastPausedElapsedMs == 0L
+                ) {
+                    lastPausedElapsedMs = SystemClock.elapsedRealtime()
+                }
                 stopWidgetUpdates()
             }
             if (!player.isPlaying && !events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
@@ -3309,6 +3396,7 @@ class MusicService :
 
     override fun onDestroy() {
         isRunning = false
+        lockScreenLaunchJob?.cancel()
         queueSaveJob?.cancel()
         stopWidgetUpdates()
         stateWriteJob?.cancel()
@@ -3382,6 +3470,12 @@ class MusicService :
             }
             MusicWidgetReceiver.ACTION_UPDATE_WIDGET -> {
                 updateWidgetUI(player.isPlaying)
+                if (player.isPlaying && widgetUpdateJob?.isActive != true) {
+                    startWidgetUpdates()
+                }
+            }
+            TurntableWidgetReceiver.ACTION_UPDATE_TURNTABLE_WIDGET -> {
+                updateWidgetUI(player.isPlaying)
             }
         }
 
@@ -3392,6 +3486,7 @@ class MusicService :
      * Updates all app widgets with current playback state
      */
     private fun updateWidgetUI(isPlaying: Boolean) {
+        if (!widgetManager.hasAnyPlaybackWidgets()) return
         scope.launch {
             try {
                 val songData = currentSong.value
@@ -3419,9 +3514,16 @@ class MusicService :
 
     private fun startWidgetUpdates() {
         widgetUpdateJob?.cancel()
-        if (!widgetManager.hasWidgets()) return
+        if (!widgetManager.hasWidgets()) {
+            widgetUpdateJob = null
+            return
+        }
         widgetUpdateJob = scope.launch {
             while (isActive) {
+                if (!widgetManager.hasWidgets()) {
+                    widgetUpdateJob = null
+                    break
+                }
                 if (player.isPlaying) {
                     widgetManager.updateWidgetProgress(
                         duration = if (player.duration != C.TIME_UNSET) player.duration else 0,
@@ -3687,6 +3789,8 @@ class MusicService :
         // Constants for audio normalization
         private const val MAX_GAIN_MB = 300 // Maximum gain in millibels (3 dB)
         private const val MIN_GAIN_MB = -1500 // Minimum gain in millibels (-15 dB)
+        private const val LOCK_SCREEN_PAUSE_GRACE_MS = 180_000L
+        private val LOCK_SCREEN_OFF_RETRY_DELAYS_MS = longArrayOf(0L, 300L, 500L)
 
         private const val TAG = "MusicService"
 

@@ -29,6 +29,9 @@ object ArtistVideoCanvasProvider {
 
     private val client by lazy {
         HttpClient(OkHttp) {
+            engine {
+                ArtistVideoNetworkConfig.okHttpClient?.let { preconfigured = it }
+            }
             install(ContentNegotiation) { json(json) }
             install(HttpTimeout) {
                 connectTimeoutMillis = 15_000

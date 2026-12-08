@@ -12,6 +12,7 @@
 
 package com.my.kizzy.rpc
 
+import com.my.kizzy.KizzyNetworkConfig
 import com.my.kizzy.gateway.DiscordWebSocket
 import com.my.kizzy.gateway.entities.presence.Activity
 import com.my.kizzy.gateway.entities.presence.Assets
@@ -19,6 +20,7 @@ import com.my.kizzy.gateway.entities.presence.Metadata
 import com.my.kizzy.gateway.entities.presence.Presence
 import com.my.kizzy.gateway.entities.presence.Timestamps
 import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -36,7 +38,11 @@ open class KizzyRPC(
     private val superPropertiesBase64: String? = null
 ) {
     private val discordWebSocket = DiscordWebSocket(token, os, browser, device)
-    private val discordApiClient = HttpClient()
+    private val discordApiClient = HttpClient(OkHttp) {
+        engine {
+            KizzyNetworkConfig.okHttpClient?.let { preconfigured = it }
+        }
+    }
 
     fun closeRPC() {
         discordWebSocket.close()
@@ -137,12 +143,20 @@ open class KizzyRPC(
     }
 
     companion object {
+        private val userInfoClient by lazy {
+            HttpClient(OkHttp) {
+                engine {
+                    KizzyNetworkConfig.okHttpClient?.let { preconfigured = it }
+                }
+            }
+        }
+
         suspend fun getUserInfo(
             token: String,
             userAgent: String = "Discord-Android/314013;RNA",
             superPropertiesBase64: String? = null
         ): Result<UserInfo> = runCatching {
-            val client = HttpClient()
+            val client = userInfoClient
             val response = client.get("https://discord.com/api/v9/users/@me") {
                 header("Authorization", token)
                 header("User-Agent", userAgent)

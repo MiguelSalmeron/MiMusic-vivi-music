@@ -5,9 +5,11 @@
 
 package com.music.vivi
 
+import android.app.ActivityManager
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Build
 import android.widget.Toast
@@ -19,32 +21,44 @@ import coil3.annotation.DelicateCoilApi
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import com.music.innertube.InnerTubeNetworkConfig
+import com.music.innertube.YouTube
+import com.music.jiosaavn.SaavnNetworkConfig
+import com.music.kugou.KuGou
+import com.music.lastfm.LastFM
+import com.music.lastfm.LastFMNetworkConfig
+import com.music.shazamkit.ShazamNetworkConfig
+import com.music.spotify.SpotifyNetworkConfig
+import com.music.vivi.artistvideo.ArtistVideoNetworkConfig
 import com.music.vivi.artwork.ArtworkFileStore
 import com.music.vivi.artwork.ArtworkRepository
 import com.music.vivi.artwork.ArtworkWorkScheduler
 import com.music.vivi.artwork.OfflineArtworkStringMapper
 import com.music.vivi.artwork.OfflineArtworkUriMapper
-import com.music.innertube.YouTube
-import com.music.vivi.repositories.PlaylistMembershipRepository
-import com.music.innertube.models.IpVersion
-import com.music.innertube.models.YouTubeLocale
-import com.music.kugou.KuGou
-import com.music.lastfm.LastFM
+import com.music.vivi.canvas.CanvasNetworkConfig
 import com.music.vivi.constants.*
-import com.music.vivi.ui.screens.wrapped.RecapNotifications
-import com.music.vivi.vivimusic.release.NewReleaseCheckWorker
 import com.music.vivi.di.ApplicationScope
 import com.music.vivi.extensions.toEnum
 import com.music.vivi.extensions.toInetSocketAddress
+import com.music.vivi.lyrics.LyricsNetworkConfig
+import com.music.vivi.repositories.PlaylistMembershipRepository
+import com.music.vivi.ui.player.CanvasArtworkPlaybackCache
+import com.music.vivi.ui.screens.wrapped.RecapNotifications
 import com.music.vivi.utils.CrashHandler
+import com.music.vivi.utils.SharedNetwork
 import com.music.vivi.utils.ViviPrefCache
 import com.music.vivi.utils.cipher.CipherDeobfuscator
 import com.music.vivi.utils.dataStore
 import com.music.vivi.utils.normalizeDataSyncId
 import com.music.vivi.utils.reportException
+import com.music.vivi.vivimusic.release.NewReleaseCheckWorker
+import com.my.kizzy.KizzyNetworkConfig
+import com.music.innertube.models.IpVersion
+import com.music.innertube.models.YouTubeLocale
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +83,9 @@ class App : Application(), SingletonImageLoader.Factory {
     @Volatile
     private var maxImageCacheSize: Int = 512
 
+    @Volatile
+    private var imageLoaderCreated: Boolean = false
+
     @Inject
     @ApplicationScope
     lateinit var applicationScope: CoroutineScope
@@ -85,6 +102,18 @@ class App : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         context = this
+
+        // Wire single shared OkHttpClient across modules before initializeSettings() creates clients
+        val sharedHttp = SharedNetwork.baseClient
+        InnerTubeNetworkConfig.okHttpClient = sharedHttp
+        CanvasNetworkConfig.okHttpClient = sharedHttp
+        ArtistVideoNetworkConfig.okHttpClient = sharedHttp
+        LyricsNetworkConfig.okHttpClient = sharedHttp
+        SaavnNetworkConfig.okHttpClient = sharedHttp
+        ShazamNetworkConfig.okHttpClient = sharedHttp
+        KizzyNetworkConfig.okHttpClient = sharedHttp
+        LastFMNetworkConfig.okHttpClient = sharedHttp
+        SpotifyNetworkConfig.okHttpClient = sharedHttp
 
         // Start preferences cache immediately
         ViviPrefCache.start(this)
@@ -105,7 +134,9 @@ class App : Application(), SingletonImageLoader.Factory {
                 .collect { size ->
                     if (maxImageCacheSize != size) {
                         maxImageCacheSize = size
-                        SingletonImageLoader.reset()
+                        if (imageLoaderCreated) {
+                            SingletonImageLoader.reset()
+                        }
                     }
                 }
         }
@@ -322,18 +353,31 @@ class App : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        val cacheSize = maxImageCacheSize
+        val cacheSize = ViviPrefCache.get(MaxImageCacheSizeKey) ?: maxImageCacheSize
+        maxImageCacheSize = cacheSize
+        imageLoaderCreated = true
+
+        val activityManager = getSystemService(ActivityManager::class.java)
+        val memInfo = ActivityManager.MemoryInfo()
+        activityManager?.getMemoryInfo(memInfo)
+        val memoryCachePercent = when {
+            activityManager?.isLowRamDevice == true || memInfo.totalMem in 1L..4_500_000_000L -> 0.10
+            memInfo.totalMem in 1L..6_500_000_000L -> 0.12
+            else -> 0.15
+        }
+
         return ImageLoader.Builder(this).apply {
             crossfade(true)
             allowHardware(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
             components {
+                add(OkHttpNetworkFetcherFactory(callFactory = { SharedNetwork.baseClient }))
                 add(OfflineArtworkStringMapper(artworkFileStore))
                 add(OfflineArtworkUriMapper(artworkFileStore))
             }
-            // Memory cache for fast image loading (prevents network requests on recomposition)
+            // Memory cache bounded according to device RAM to reduce LMK pressure
             memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.25)
+                    .maxSizePercent(context, memoryCachePercent)
                     .build()
             }
             if (cacheSize == 0) {
@@ -347,6 +391,31 @@ class App : Application(), SingletonImageLoader.Factory {
                 )
             }
         }.build()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val underPressure =
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        if (underPressure && imageLoaderCreated) {
+            runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
+        }
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE
+        ) {
+            CanvasArtworkPlaybackCache.clear()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (imageLoaderCreated) {
+            runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
+        }
+        CanvasArtworkPlaybackCache.clear()
     }
 
     companion object {

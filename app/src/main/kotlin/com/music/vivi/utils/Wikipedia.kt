@@ -1,5 +1,6 @@
 package com.music.vivi.utils
 
+import com.music.vivi.utils.SharedNetwork
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
@@ -21,6 +22,9 @@ import io.ktor.client.plugins.ResponseException
 object Wikipedia {
     private val client by lazy {
         HttpClient(OkHttp) {
+            engine {
+                preconfigured = SharedNetwork.baseClient
+            }
             install(ContentNegotiation) {
                 json(
                     Json {

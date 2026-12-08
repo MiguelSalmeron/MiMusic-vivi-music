@@ -10,6 +10,7 @@
 package com.music.musixmatch
 
 import com.music.musixmatch.models.*
+import com.music.vivi.lyrics.LyricsNetworkConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
@@ -44,6 +45,9 @@ object Musixmatch {
 
     private val client by lazy {
         HttpClient(OkHttp) {
+            engine {
+                LyricsNetworkConfig.okHttpClient?.let { preconfigured = it }
+            }
             expectSuccess = true
             install(ContentNegotiation) {
                 val json = Json {

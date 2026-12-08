@@ -111,6 +111,9 @@ object AppleMusicArtistBackgroundProvider {
 
     private val client by lazy {
         HttpClient(OkHttp) {
+            engine {
+                CanvasNetworkConfig.okHttpClient?.let { preconfigured = it }
+            }
             install(ContentNegotiation) {
                 json(json)
                 register(ContentType.Text.JavaScript, KotlinxSerializationConverter(json))

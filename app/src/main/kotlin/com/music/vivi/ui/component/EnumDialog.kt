@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -32,7 +32,10 @@ fun <T> EnumDialog(
     ListDialog(
         onDismiss = onDismiss,
     ) {
-        items(values) { value ->
+        itemsIndexed(
+            items = values,
+            key = { index, _ -> index },
+        ) { _, value ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier =

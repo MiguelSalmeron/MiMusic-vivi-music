@@ -6,6 +6,7 @@
 package com.music.vivi.lyrics
 
 import com.music.vivi.db.entities.LyricsEntity
+import com.music.vivi.utils.SharedNetwork
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
@@ -58,6 +59,9 @@ object AutoLyricsTranslator {
 
     private val client by lazy {
         HttpClient(OkHttp) {
+            engine {
+                preconfigured = SharedNetwork.baseClient
+            }
             install(HttpTimeout) {
                 requestTimeoutMillis = 12_000
                 connectTimeoutMillis = 8_000

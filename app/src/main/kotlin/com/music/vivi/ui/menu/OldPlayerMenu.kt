@@ -143,7 +143,10 @@ fun OldPlayerMenu(
 
     if (showSelectArtistDialog) {
         ListDialog(onDismiss = { showSelectArtistDialog = false }) {
-            items(artists) { artist ->
+            items(
+                items = artists.distinctBy { it.id ?: it.name },
+                key = { it.id ?: it.name },
+            ) { artist ->
                 Box(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier

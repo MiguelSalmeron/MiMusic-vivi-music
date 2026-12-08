@@ -9,6 +9,7 @@ import androidx.annotation.MainThread
 import androidx.collection.ArrayMap
 import com.music.innertube.YouTube
 import com.music.vivi.BuildConfig
+import com.music.vivi.utils.SharedNetwork
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -328,7 +329,7 @@ class PoTokenWebView private constructor(
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3"
         private const val JS_INTERFACE = "PoTokenWebView"
 
-        private val httpClient = OkHttpClient.Builder()
+        private val httpClient = SharedNetwork.baseClient.newBuilder()
             .proxy(YouTube.proxy)
             .build()
 

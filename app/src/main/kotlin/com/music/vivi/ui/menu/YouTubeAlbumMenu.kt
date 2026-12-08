@@ -189,7 +189,10 @@ fun YouTubeAlbumMenu(
                 )
             }
 
-            items(notAddedList) { song ->
+            items(
+                items = notAddedList.distinctBy { it.id },
+                key = { it.id },
+            ) { song ->
                 SongListItem(song = song)
             }
         }

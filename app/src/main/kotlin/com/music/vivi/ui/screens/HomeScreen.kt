@@ -1439,7 +1439,11 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                                         modifier = Modifier.animateItem(placementSpec = null)
                                     ) {
-                                        items(playlists) { item ->
+                                        items(
+                                            items = playlists.distinctBy { it.playlist.id },
+                                            key = { it.playlist.id },
+                                            contentType = { "community_playlist" },
+                                        ) { item ->
                                             CommunityPlaylistCard(
                                                 item = item,
                                                 onClick = {
@@ -1546,7 +1550,11 @@ fun HomeScreen(
                                             }) * rows)
                                             .animateItem(placementSpec = null)
                                     ) {
-                                        items(keepListening) {
+                                        items(
+                                            items = keepListening.distinctBy { "${it::class.simpleName}_${it.id}" },
+                                            key = { "${it::class.simpleName}_${it.id}" },
+                                            contentType = { it::class.simpleName },
+                                        ) {
                                             localGridItem(it)
                                         }
                                     }
@@ -1747,7 +1755,11 @@ fun HomeScreen(
                                             .asPaddingValues(),
                                         modifier = Modifier.animateItem(placementSpec = null)
                                     ) {
-                                        items(recommendation.items) { item ->
+                                        items(
+                                            items = recommendation.items.distinctBy { "${it::class.simpleName}_${it.id}" },
+                                            key = { "${it::class.simpleName}_${it.id}" },
+                                            contentType = { it::class.simpleName },
+                                        ) { item ->
                                             ytGridItem(item)
                                         }
                                     }
@@ -1887,7 +1899,11 @@ fun HomeScreen(
                                                 .asPaddingValues(),
                                             modifier = Modifier.animateItem(placementSpec = null)
                                         ) {
-                                            items(sectionData.items) { item ->
+                                            items(
+                                                items = sectionData.items.distinctBy { "${it::class.simpleName}_${it.id}" },
+                                                key = { "${it::class.simpleName}_${it.id}" },
+                                                contentType = { it::class.simpleName },
+                                            ) { item ->
                                                 ytGridItem(item)
                                             }
                                         }
@@ -1914,7 +1930,11 @@ fun HomeScreen(
                                             .height((MoodAndGenresButtonHeight + 12.dp) * 4 + 12.dp)
                                             .animateItem(placementSpec = null)
                                     ) {
-                                        items(moodAndGenres) {
+                                        items(
+                                            items = moodAndGenres.distinctBy { "${it.endpoint.browseId}_${it.endpoint.params.orEmpty()}_${it.title}" },
+                                            key = { "${it.endpoint.browseId}_${it.endpoint.params.orEmpty()}_${it.title}" },
+                                            contentType = { "mood_genre" },
+                                        ) {
                                             MoodAndGenresButton(
                                                 title = it.title,
                                                 onClick = {

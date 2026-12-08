@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -122,7 +122,10 @@ fun <T> ListPreference(
         ListDialog(
             onDismiss = { showDialog = false },
         ) {
-            items(values) { value ->
+            itemsIndexed(
+                items = values,
+                key = { index, _ -> index },
+            ) { _, value ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier =

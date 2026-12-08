@@ -25,7 +25,7 @@ fun PlayerV2Canvas(
 ) {
     if (mediaMetadata == null) return
 
-    val enableCanvas by rememberPreference(CanvasThumbnailAnimationKey, defaultValue = true)
+    val enableCanvas by rememberPreference(CanvasThumbnailAnimationKey, defaultValue = false)
     if (!enableCanvas) return
 
     val (canvasSource) = rememberEnumPreference(CanvasSourceKey, defaultValue = CanvasSource.AUTO)

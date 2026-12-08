@@ -36,6 +36,10 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import okhttp3.OkHttpClient
 import java.util.Locale
 
+private object FallbackArtistVideoHttpClient {
+    val client: OkHttpClient by lazy { OkHttpClient.Builder().build() }
+}
+
 @Composable
 fun ArtistVideo(
     videoUrl: String,
@@ -46,7 +50,7 @@ fun ArtistVideo(
     val context = LocalContext.current
     var isVideoReady by remember(videoUrl) { mutableStateOf(false) }
 
-    val okHttpClient = remember { OkHttpClient.Builder().build() }
+    val okHttpClient = remember { ArtistVideoNetworkConfig.okHttpClient ?: FallbackArtistVideoHttpClient.client }
     val mediaSourceFactory =
         remember(okHttpClient) {
             DefaultMediaSourceFactory(

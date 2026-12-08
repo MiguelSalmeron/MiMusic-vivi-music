@@ -53,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 sealed class LyricsListItemV2 {
@@ -73,6 +74,7 @@ fun LyricsV2(
     if (!showLyrics) return
 
     val playerConnection = LocalPlayerConnection.current ?: return
+    val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
     val currentLyrics by playerConnection.currentLyrics.collectAsStateWithLifecycle(initialValue = null)
 
     val openRouterApiKey by rememberPreference(OpenRouterApiKey, "")
@@ -228,7 +230,11 @@ fun LyricsV2(
                             end = 24.dp
                         )
                     ) {
-                        items(lines.size) { index ->
+                        items(
+                            count = lines.size,
+                            key = { index -> "plain_${index}_${lines[index].time}" },
+                            contentType = { "plain_line" },
+                        ) { index ->
                             Text(
                                 text = lines[index].text,
                                 style = MaterialTheme.typography.headlineSmall,
@@ -263,11 +269,18 @@ fun LyricsV2(
                     }
                 }
 
+                val hasWordTimings = remember(lines) { lines.any { !it.words.isNullOrEmpty() } }
                 var currentPosition by remember { mutableLongStateOf(positionProvider()) }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        currentPosition = positionProvider()
-                        delay(50)
+                LaunchedEffect(isPlaying, showLyrics, lines, hasWordTimings) {
+                    currentPosition = positionProvider()
+                    if (!isPlaying || !showLyrics) {
+                        snapshotFlow { positionProvider() }.collect { currentPosition = it }
+                    } else {
+                        val pollMs = if (hasWordTimings) 50L else 120L
+                        while (isActive) {
+                            currentPosition = positionProvider()
+                            delay(pollMs)
+                        }
                     }
                 }
 
@@ -384,7 +397,16 @@ fun LyricsV2(
                             bottom = bottomPadding
                         )
                     ) {
-                        items(mergedLyricsList.size) { listIndex ->
+                        items(
+                            count = mergedLyricsList.size,
+                            key = { listIndex ->
+                                when (val entryItem = mergedLyricsList[listIndex]) {
+                                    is LyricsListItemV2.Line -> "line_${entryItem.index}"
+                                    is LyricsListItemV2.Indicator -> "ind_${entryItem.index}"
+                                }
+                            },
+                            contentType = { listIndex -> mergedLyricsList[listIndex]::class.simpleName },
+                        ) { listIndex ->
                             val item = mergedLyricsList[listIndex]
                             when (item) {
                                 is LyricsListItemV2.Line -> {

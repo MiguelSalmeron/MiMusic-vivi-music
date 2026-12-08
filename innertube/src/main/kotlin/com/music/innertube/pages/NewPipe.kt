@@ -30,7 +30,7 @@ class NewPipeDownloaderImpl(
     proxyAuth: String? = null,
 ) : Downloader() {
     private val client =
-        OkHttpClient.Builder()
+        (InnerTubeNetworkConfig.okHttpClient?.newBuilder() ?: OkHttpClient.Builder())
             .dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> {
                     val addresses = Dns.SYSTEM.lookup(hostname)

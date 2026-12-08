@@ -38,6 +38,7 @@ import com.music.vivi.utils.potoken.PoTokenResult
 import com.music.vivi.utils.sabr.EjsNTransformSolver
 import com.music.vivi.utils.PlaybackLogLevel
 import com.music.vivi.utils.PlaybackLogManager
+import com.music.vivi.utils.SharedNetwork
 import com.music.innertube.models.IpVersion
 import com.music.innertube.models.WatchEndpoint
 import com.music.innertube.models.YouTubeClient.Companion.VISIONOS
@@ -63,7 +64,7 @@ object YTPlayerUtils {
     private const val logTag = "YTPlayerUtils"
     private const val TAG = "YTPlayerUtils"
 
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    private val httpClient: OkHttpClient = SharedNetwork.baseClient.newBuilder()
         .dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 val addresses = Dns.SYSTEM.lookup(hostname)

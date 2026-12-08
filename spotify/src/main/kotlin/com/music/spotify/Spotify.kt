@@ -46,6 +46,7 @@ object Spotify {
     private val gqlClient by lazy {
         HttpClient(OkHttp) {
             engine {
+                SpotifyNetworkConfig.okHttpClient?.let { preconfigured = it }
                 config {
                     connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
                     readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)

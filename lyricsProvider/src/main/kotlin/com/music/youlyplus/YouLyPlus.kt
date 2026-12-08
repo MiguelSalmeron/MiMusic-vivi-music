@@ -1,5 +1,6 @@
 package com.music.youlyplus
 
+import com.music.vivi.lyrics.LyricsNetworkConfig
 import com.music.youlyplus.models.LyricsResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -53,6 +54,9 @@ object YouLyPlus {
 
     private val client by lazy {
         HttpClient(OkHttp) {
+            engine {
+                LyricsNetworkConfig.okHttpClient?.let { preconfigured = it }
+            }
             install(HttpTimeout) {
                 connectTimeoutMillis = 3_000
                 requestTimeoutMillis = 8_000

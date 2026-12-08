@@ -63,7 +63,7 @@ fun CanvasSelection(
 ) {
     val (canvasThumbnailAnimation, onCanvasThumbnailAnimationChange) = rememberPreference(
         CanvasThumbnailAnimationKey,
-        defaultValue = true
+        defaultValue = false
     )
     val (canvasSource, onCanvasSourceChange) = rememberEnumPreference(
         CanvasSourceKey,

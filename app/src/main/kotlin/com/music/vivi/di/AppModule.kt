@@ -20,6 +20,7 @@ import com.music.vivi.listentogether.ListenTogetherClient
 import com.music.vivi.listentogether.ListenTogetherManager
 import com.music.vivi.utils.dataStore
 import com.music.vivi.utils.get
+import com.music.vivi.utils.SharedNetwork
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -52,13 +53,11 @@ object AppModule {
     @Provides
     fun provideInternalDatabase(
         @ApplicationContext context: Context,
-    ): InternalDatabase = Room
-        .databaseBuilder(context, InternalDatabase::class.java, InternalDatabase.DB_NAME)
-        .build()
+    ): InternalDatabase = InternalDatabase.buildBuilder(context, useBoundedPools = true).build()
 
     @Singleton
     @Provides
-    fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder().build()
+    fun provideOkHttpClient(): OkHttpClient = SharedNetwork.baseClient
 
     @Singleton
     @Provides

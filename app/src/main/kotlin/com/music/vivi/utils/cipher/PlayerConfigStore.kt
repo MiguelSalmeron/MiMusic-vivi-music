@@ -8,6 +8,7 @@ package com.music.vivi.utils.cipher
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import com.music.innertube.YouTube
+import com.music.vivi.utils.SharedNetwork
 import com.music.vivi.utils.dataStore
 import com.music.vivi.utils.get
 import com.music.vivi.constants.CipherLastUpdatedKey
@@ -36,7 +37,7 @@ object PlayerConfigStore {
     }
 
     private val httpClient by lazy {
-        OkHttpClient.Builder()
+        SharedNetwork.baseClient.newBuilder()
             .apply { YouTube.proxy?.let { proxy(it) } }
             .build()
     }

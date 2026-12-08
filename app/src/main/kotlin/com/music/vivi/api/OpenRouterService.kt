@@ -5,6 +5,7 @@
 
 package com.music.vivi.api
 
+import com.music.vivi.utils.SharedNetwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -17,7 +18,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 object OpenRouterService {
-    private val client = OkHttpClient.Builder()
+    private val client = SharedNetwork.baseClient.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)

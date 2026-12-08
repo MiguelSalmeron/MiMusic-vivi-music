@@ -1,9 +1,10 @@
 package com.music.vivi.betterlyrics
 
 import com.music.vivi.betterlyrics.models.TTMLResponse
+import com.music.vivi.lyrics.LyricsNetworkConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.HttpTimeout
@@ -15,7 +16,10 @@ import kotlinx.serialization.json.Json
 
 object BetterLyrics {
     private val client by lazy {
-        HttpClient(CIO) {
+        HttpClient(OkHttp) {
+            engine {
+                LyricsNetworkConfig.okHttpClient?.let { preconfigured = it }
+            }
             install(ContentNegotiation) {
                 json(
                     Json {

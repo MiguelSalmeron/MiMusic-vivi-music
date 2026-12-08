@@ -17,8 +17,9 @@ import android.util.Base64
 import android.util.Log
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.get
@@ -165,7 +166,10 @@ object SaavnService {
     }
 
     private val client by lazy {
-        HttpClient(CIO) {
+        HttpClient(OkHttp) {
+            engine {
+                SaavnNetworkConfig.okHttpClient?.let { preconfigured = it }
+            }
             install(ContentNegotiation) { json(json) }
             install(HttpTimeout) {
                 // Keep timeouts short so that a slow/unavailable Saavn response
@@ -403,30 +407,24 @@ object SaavnService {
      */
     suspend fun getContentLength(url: String): Long? = runCatching {
         Log.d(TAG, "getContentLength: url=$url")
-        val getClient = HttpClient(CIO) {
-            install(HttpTimeout) {
+        val response = client.get(url) {
+            timeout {
                 requestTimeoutMillis = 4_000
                 connectTimeoutMillis = 2_000
-                socketTimeoutMillis  = 4_000
+                socketTimeoutMillis = 4_000
             }
-            expectSuccess = false
-            followRedirects = true
+            headers.append(HttpHeaders.Range, "bytes=0-0")
+            headers.append(HttpHeaders.UserAgent, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
         }
-        getClient.use { c ->
-            val response = c.get(url) {
-                headers.append(HttpHeaders.Range, "bytes=0-0")
-                headers.append(HttpHeaders.UserAgent, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
-            }
-            Log.d(TAG, "getContentLength: HTTP status=${response.status}")
-            if (response.status == HttpStatusCode.PartialContent || response.status == HttpStatusCode.OK) {
-                val contentRange = response.headers[HttpHeaders.ContentRange]
-                val len = contentRange?.substringAfter('/')?.toLongOrNull()
-                    ?: response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-                Log.d(TAG, "getContentLength: resolved length=$len from contentRange=$contentRange")
-                len
-            } else {
-                null
-            }
+        Log.d(TAG, "getContentLength: HTTP status=${response.status}")
+        if (response.status == HttpStatusCode.PartialContent || response.status == HttpStatusCode.OK) {
+            val contentRange = response.headers[HttpHeaders.ContentRange]
+            val len = contentRange?.substringAfter('/')?.toLongOrNull()
+                ?: response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+            Log.d(TAG, "getContentLength: resolved length=$len from contentRange=$contentRange")
+            len
+        } else {
+            null
         }
     }.onFailure {
         Log.e(TAG, "getContentLength failed for url=$url", it)

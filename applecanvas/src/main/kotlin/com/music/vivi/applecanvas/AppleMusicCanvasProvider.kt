@@ -1,6 +1,7 @@
 package com.music.vivi.applecanvas
 
 import com.music.vivi.canvas.CanvasArtwork
+import com.music.vivi.canvas.CanvasNetworkConfig
 import com.music.vivi.canvas.normalizeForComparison
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -137,6 +138,9 @@ object AppleMusicCanvasProvider {
 
     private val client by lazy {
         HttpClient(OkHttp) {
+            engine {
+                CanvasNetworkConfig.okHttpClient?.let { preconfigured = it }
+            }
             install(ContentNegotiation) {
                 json(json)
                 // iTunes returns text/javascript for JSON responses
