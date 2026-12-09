@@ -327,27 +327,23 @@ interface DatabaseDao {
     @Query(
         """
         SELECT s.id, s.title, s.thumbnailUrl, s.isVideo,
-               (SELECT name FROM artist WHERE id = sam.artistId) as artistName,
-               (SELECT COUNT(1)
-                FROM event
-                WHERE songId = s.id
-                  AND timestamp > :fromTimeStamp AND timestamp <= :toTimeStamp) AS songCountListened,
-               (SELECT SUM(event.playTime)
-                FROM event
-                WHERE songId = s.id
-                  AND timestamp > :fromTimeStamp AND timestamp <= :toTimeStamp) AS timeListened
+               (SELECT artist.name
+                FROM song_artist_map sam JOIN artist ON artist.id = sam.artistId
+                WHERE sam.songId = s.id
+                ORDER BY sam.position, artist.id
+                LIMIT 1) AS artistName,
+               top_songs.songCountListened, top_songs.timeListened
         FROM song s
-        LEFT JOIN song_artist_map sam ON s.id = sam.songId
-        JOIN (SELECT songId
+        JOIN (SELECT event.songId, COUNT(*) AS songCountListened, SUM(playTime) AS timeListened
               FROM event
+              JOIN song ON song.id = event.songId
               WHERE timestamp > :fromTimeStamp
                 AND timestamp <= :toTimeStamp
-              GROUP BY songId
-              ORDER BY SUM(playTime) DESC
-              LIMIT :limit) AS top_songs ON s.id = top_songs.songId
-        GROUP BY s.id
-        ORDER BY timeListened DESC
-        LIMIT :limit OFFSET :offset
+                AND (:excludeVideos = 0 OR song.isVideo = 0)
+              GROUP BY event.songId
+              ORDER BY timeListened DESC, event.songId
+              LIMIT :limit OFFSET :offset) AS top_songs ON s.id = top_songs.songId
+        ORDER BY top_songs.timeListened DESC, s.id
         """,
     )
     fun mostPlayedSongsStats(
@@ -355,6 +351,7 @@ interface DatabaseDao {
         limit: Int = 6,
         offset: Int = 0,
         toTimeStamp: Long? = LocalDateTime.now().toInstant(ZoneOffset.UTC).toEpochMilli(),
+        excludeVideos: Boolean = false,
     ): Flow<List<SongWithStats>>
 
     @Transaction
@@ -395,30 +392,24 @@ interface DatabaseDao {
     @Query(
         """
         SELECT artist.*,
-               (SELECT COUNT(1)
-                FROM song_artist_map
-                         JOIN event ON song_artist_map.songId = event.songId
-                WHERE artistId = artist.id
-                  AND timestamp > :fromTimeStamp AND timestamp <= :toTimeStamp) AS songCount,
-               (SELECT SUM(event.playTime)
-                FROM song_artist_map
-                         JOIN event ON song_artist_map.songId = event.songId
-                WHERE artistId = artist.id
-                  AND timestamp > :fromTimeStamp AND timestamp <= :toTimeStamp) AS timeListened
+               stats.songCount, stats.totalPlayTime AS timeListened
         FROM artist
-                 JOIN(SELECT artistId, SUM(songTotalPlayTime) AS totalPlayTime
+                 JOIN(SELECT artistId, SUM(songTotalPlayTime) AS totalPlayTime, SUM(plays) AS songCount
                       FROM song_artist_map
-                               JOIN (SELECT songId, SUM(playTime) AS songTotalPlayTime
+                               JOIN (SELECT event.songId, SUM(playTime) AS songTotalPlayTime, COUNT(*) AS plays
                                      FROM event
+                                     JOIN song ON song.id = event.songId
                                      WHERE timestamp > :fromTimeStamp
                                      AND timestamp <= :toTimeStamp
-                                     GROUP BY songId) AS e
+                                     AND (:excludeVideos = 0 OR song.isVideo = 0)
+                                     GROUP BY event.songId) AS e
                                     ON song_artist_map.songId = e.songId
                       GROUP BY artistId
-                      ORDER BY totalPlayTime DESC
+                      ORDER BY totalPlayTime DESC, artistId
                       LIMIT :limit
-                      OFFSET :offset)
-                     ON artist.id = artistId
+                      OFFSET :offset) AS stats
+                     ON artist.id = stats.artistId
+        ORDER BY stats.totalPlayTime DESC, artist.id
     """,
     )
     fun mostPlayedArtists(
@@ -426,6 +417,7 @@ interface DatabaseDao {
         limit: Int = 6,
         offset: Int = 0,
         toTimeStamp: Long? = LocalDateTime.now().toInstant(ZoneOffset.UTC).toEpochMilli(),
+        excludeVideos: Boolean = false,
     ): Flow<List<Artist>>
 
     @Transaction
@@ -437,23 +429,29 @@ interface DatabaseDao {
            (SELECT COUNT(1)
             FROM song_album_map
                      JOIN event e ON song_album_map.songId = e.songId
-            WHERE albumId = album.id
+                     JOIN song ON song.id = e.songId
+            WHERE song_album_map.albumId = album.id
               AND e.timestamp > :fromTimeStamp
-              AND e.timestamp <= :toTimeStamp) AS songCountListened,
+              AND e.timestamp <= :toTimeStamp
+              AND (:excludeVideos = 0 OR song.isVideo = 0)) AS songCountListened,
            (SELECT SUM(e.playTime)
             FROM song_album_map
                      JOIN event e ON song_album_map.songId = e.songId
-            WHERE albumId = album.id
+                     JOIN song ON song.id = e.songId
+            WHERE song_album_map.albumId = album.id
               AND e.timestamp > :fromTimeStamp
-              AND e.timestamp <= :toTimeStamp) AS timeListened
+              AND e.timestamp <= :toTimeStamp
+              AND (:excludeVideos = 0 OR song.isVideo = 0)) AS timeListened
     FROM album
     JOIN song_album_map ON album.id = song_album_map.albumId
     WHERE album.id IN (
         SELECT sam.albumId
         FROM event
                  JOIN song_album_map sam ON event.songId = sam.songId
+                 JOIN song ON song.id = event.songId
         WHERE event.timestamp > :fromTimeStamp
           AND event.timestamp <= :toTimeStamp
+          AND (:excludeVideos = 0 OR song.isVideo = 0)
         GROUP BY sam.albumId
         HAVING sam.albumId IS NOT NULL
     )
@@ -467,6 +465,7 @@ interface DatabaseDao {
         limit: Int = 6,
         offset: Int = 0,
         toTimeStamp: Long? = LocalDateTime.now().toInstant(ZoneOffset.UTC).toEpochMilli(),
+        excludeVideos: Boolean = false,
     ): Flow<List<Album>>
 
     @Query("SELECT SUM(playTime) FROM event WHERE timestamp >= :fromTimeStamp AND timestamp <= :toTimeStamp")
@@ -480,10 +479,16 @@ interface DatabaseDao {
         SELECT COUNT(DISTINCT artistId)
         FROM event
         JOIN song_artist_map ON event.songId = song_artist_map.songId
+        JOIN song ON event.songId = song.id
         WHERE timestamp >= :fromTimeStamp AND timestamp <= :toTimeStamp
+          AND (:excludeVideos = 0 OR song.isVideo = 0)
     """
     )
-    fun getUniqueArtistCountInRange(fromTimeStamp: Long, toTimeStamp: Long): Flow<Int>
+    fun getUniqueArtistCountInRange(
+        fromTimeStamp: Long,
+        toTimeStamp: Long,
+        excludeVideos: Boolean = false,
+    ): Flow<Int>
 
     @Query(
         """
@@ -491,9 +496,14 @@ interface DatabaseDao {
         FROM event
         JOIN song ON event.songId = song.id
         WHERE timestamp >= :fromTimeStamp AND timestamp <= :toTimeStamp
+          AND (:excludeVideos = 0 OR song.isVideo = 0)
     """
     )
-    fun getUniqueAlbumCountInRange(fromTimeStamp: Long, toTimeStamp: Long): Flow<Int>
+    fun getUniqueAlbumCountInRange(
+        fromTimeStamp: Long,
+        toTimeStamp: Long,
+        excludeVideos: Boolean = false,
+    ): Flow<Int>
 
     @Transaction
     @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
@@ -1264,6 +1274,41 @@ interface DatabaseDao {
 
     @Query(
         """
+        SELECT strftime('%Y-%m-%d', event.timestamp / 1000, 'unixepoch') AS day,
+               SUM(event.playTime) AS playTime
+        FROM event
+        JOIN song ON event.songId = song.id
+        WHERE event.timestamp >= :fromTimeStamp AND event.timestamp < :toTimeStamp
+          AND (:excludeVideos = 0 OR song.isVideo = 0)
+        GROUP BY day
+        ORDER BY playTime DESC
+        """,
+    )
+    fun dailyPlayTimeFiltered(
+        fromTimeStamp: Long,
+        toTimeStamp: Long,
+        excludeVideos: Boolean,
+    ): Flow<List<PlayTimeByDay>>
+
+    @Query(
+        """
+        SELECT CAST(strftime('%H', event.timestamp / 1000, 'unixepoch') AS INTEGER) AS hour,
+               SUM(event.playTime) AS playTime
+        FROM event
+        JOIN song ON event.songId = song.id
+        WHERE event.timestamp >= :fromTimeStamp AND event.timestamp < :toTimeStamp
+          AND (:excludeVideos = 0 OR song.isVideo = 0)
+        GROUP BY hour
+        """,
+    )
+    fun hourlyPlayTimeFiltered(
+        fromTimeStamp: Long,
+        toTimeStamp: Long,
+        excludeVideos: Boolean,
+    ): Flow<List<PlayTimeByHour>>
+
+    @Query(
+        """
         SELECT SUM(event.playTime)
         FROM event
         JOIN song ON event.songId = song.id
@@ -1295,7 +1340,8 @@ interface DatabaseDao {
     @Query(
         """
         SELECT COALESCE(SUM(event.playTime), 0) AS totalPlayTime,
-               COUNT(DISTINCT event.songId) AS uniqueSongs
+               COUNT(DISTINCT event.songId) AS uniqueSongs,
+               COUNT(*) AS totalPlays
         FROM event
         JOIN song ON event.songId = song.id
         WHERE event.timestamp >= :fromTimeStamp AND event.timestamp < :toTimeStamp

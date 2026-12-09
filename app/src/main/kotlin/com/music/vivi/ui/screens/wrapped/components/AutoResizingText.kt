@@ -20,9 +20,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
-/** True when the system asks apps to reduce motion. */
-val LocalReduceMotion = androidx.compose.runtime.compositionLocalOf { false }
-
 /** BBH Bartle only covers Latin-1; anything else falls back to a heavy sans serif. */
 fun fontFamilyFor(text: String, preferred: FontFamily?): FontFamily? {
     val latinOnly = text.all { char ->

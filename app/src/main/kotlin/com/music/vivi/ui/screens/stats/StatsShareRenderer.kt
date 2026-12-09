@@ -51,6 +51,15 @@ object StatsShareRenderer {
         val colors = posterColors(accent)
         when (design) {
             StatsShareDesign.TIME -> drawTime(canvas, paint, fonts, model, art[model.songArtUrl], colors)
+            StatsShareDesign.PROFILE -> drawProfile(
+                context = context,
+                canvas = canvas,
+                paint = paint,
+                fonts = fonts,
+                model = model,
+                cover = art[model.songArtUrl ?: model.artistArtUrl],
+                colors = colors,
+            )
             StatsShareDesign.SONG -> drawSong(canvas, paint, fonts, model, art[model.songArtUrl], colors)
             StatsShareDesign.ARTIST -> drawArtist(canvas, paint, fonts, model, art[model.artistArtUrl], colors)
             StatsShareDesign.LINEUP -> drawLineup(canvas, paint, fonts, model, art, colors)
@@ -363,6 +372,176 @@ object StatsShareRenderer {
                 paint.color = 0xD9FFFFFF.toInt()
                 drawBlock(canvas, paint, line.detail, textX, top + 56f + titleHeight, textWidth, 1)
             }
+        }
+    }
+
+    private fun drawProfile(
+        context: Context,
+        canvas: Canvas,
+        paint: TextPaint,
+        fonts: Fonts,
+        model: StatsShareModel,
+        cover: Bitmap?,
+        colors: Pair<Int, Int>,
+    ) {
+        fillGradient(canvas, paint, colors)
+        drawGlow(canvas, paint, colors.first)
+        drawBrand(canvas, paint, fonts, MARGIN, 132f)
+
+        if (model.periodLabel.isNotBlank()) {
+            paint.shader = null
+            paint.typeface = fonts.text
+            paint.color = 0xCCFFFFFF.toInt()
+            paint.textAlign = Paint.Align.RIGHT
+            paint.textSize = 30f
+            canvas.drawText(model.periodLabel, WIDTH - MARGIN, 130f, paint)
+            paint.textAlign = Paint.Align.LEFT
+        }
+
+        val badgeText = context.getString(R.string.stats_profile_badge).uppercase()
+        paint.typeface = fonts.textBold
+        paint.textSize = 24f
+        paint.letterSpacing = 0.08f
+        val badgeW = paint.measureText(badgeText) + 48f
+        val badgeRect = RectF(MARGIN, 184f, MARGIN + badgeW, 236f)
+        paint.shader = null
+        paint.color = withAlpha(0xFFFFFFFF.toInt(), 36)
+        canvas.drawRoundRect(badgeRect, 26f, 26f, paint)
+        paint.color = 0xF2FFFFFF.toInt()
+        canvas.drawText(badgeText, MARGIN + 24f, 219f, paint)
+        paint.letterSpacing = 0f
+
+        val heroTop = 286f
+        val coverSize = 216f
+        val textStart = if (cover != null) {
+            val coverRect = RectF(MARGIN, heroTop, MARGIN + coverSize, heroTop + coverSize)
+            drawCoverShadow(canvas, coverRect, 36f, paint)
+            drawCropped(canvas, cover, coverRect, paint, 36f)
+            MARGIN + coverSize + 36f
+        } else {
+            MARGIN
+        }
+        val titleWidth = (WIDTH - MARGIN - textStart).toInt()
+        paint.shader = null
+        paint.color = 0xFFFFFFFF.toInt()
+        paint.typeface = fonts.textBold
+        paint.textAlign = Paint.Align.LEFT
+        paint.textSize = if (cover != null) 72f else 88f
+        drawBlock(
+            canvas = canvas,
+            paint = paint,
+            text = model.profileTitle.orEmpty(),
+            x = textStart,
+            y = heroTop + 14f,
+            width = titleWidth,
+            maxLines = 2,
+        )
+
+        var cursor = heroTop + coverSize + 132f
+        val rawMetric = model.profileMetric.orEmpty()
+        if (rawMetric.isNotBlank()) {
+            val isPercent = rawMetric.endsWith("%")
+            val numberPart = if (isPercent) rawMetric.dropLast(1) else rawMetric
+            paint.typeface = fonts.display
+            paint.textSize = if (numberPart.length >= 4) 136f else 174f
+            paint.letterSpacing = -0.03f
+            paint.color = 0xFFFFFFFF.toInt()
+            canvas.drawText(numberPart, MARGIN, cursor, paint)
+            val numW = paint.measureText(numberPart)
+            paint.letterSpacing = 0f
+            if (isPercent) {
+                paint.typeface = fonts.textBold
+                paint.textSize = 86f
+                paint.color = 0xE6FFFFFF.toInt()
+                canvas.drawText("%", MARGIN + numW + 10f, cursor - 28f, paint)
+            }
+            cursor += 46f
+        }
+
+        if (!model.profileDescription.isNullOrBlank()) {
+            paint.typeface = fonts.text
+            paint.textSize = 40f
+            paint.color = 0xD9FFFFFF.toInt()
+            cursor += drawBlock(
+                canvas = canvas,
+                paint = paint,
+                text = model.profileDescription,
+                x = MARGIN,
+                y = cursor,
+                width = (WIDTH - MARGIN * 2).toInt(),
+                maxLines = 2,
+            )
+        }
+
+        val traits = buildList {
+            val peakWindow = model.profilePeakWindow
+            if (!peakWindow.isNullOrBlank()) {
+                add(
+                    Triple(
+                        context.getString(R.string.stats_profile_peak_label),
+                        peakWindow,
+                        model.profilePeakShare,
+                    ),
+                )
+            }
+            val bestDay = model.profileBestDay
+            if (!bestDay.isNullOrBlank()) {
+                add(
+                    Triple(
+                        context.getString(R.string.stats_profile_best_day_label),
+                        bestDay,
+                        null,
+                    ),
+                )
+            }
+            val footprint = model.profileFootprint
+            if (!footprint.isNullOrBlank()) {
+                add(
+                    Triple(
+                        context.getString(R.string.stats_profile_footprint_label),
+                        footprint,
+                        null,
+                    ),
+                )
+            }
+        }
+
+        var traitTop = maxOf(cursor + 64f, 1010f)
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = withAlpha(0xFFFFFFFF.toInt(), 38)
+        }
+        val boxW = (WIDTH - MARGIN * 2 - 72f).toInt()
+        for ((label, value, detail) in traits) {
+            val cardHeight = if (!detail.isNullOrBlank()) 208f else 172f
+            if (traitTop + cardHeight > HEIGHT - 84f) break
+            val rect = RectF(MARGIN, traitTop, WIDTH - MARGIN, traitTop + cardHeight)
+            paint.shader = null
+            paint.color = 0x36000000
+            canvas.drawRoundRect(rect, 34f, 34f, paint)
+            canvas.drawRoundRect(rect, 34f, 34f, strokePaint)
+
+            var innerY = traitTop + 34f
+            paint.typeface = fonts.textBold
+            paint.textSize = 26f
+            paint.color = 0xA6FFFFFF.toInt()
+            innerY += drawBlock(canvas, paint, label.uppercase(), MARGIN + 36f, innerY, boxW, 1)
+            innerY += 10f
+
+            paint.typeface = fonts.textBold
+            paint.textSize = 44f
+            paint.color = 0xFFFFFFFF.toInt()
+            innerY += drawBlock(canvas, paint, value, MARGIN + 36f, innerY, boxW, 1)
+
+            if (!detail.isNullOrBlank()) {
+                innerY += 8f
+                paint.typeface = fonts.text
+                paint.textSize = 30f
+                paint.color = 0xCCFFFFFF.toInt()
+                drawBlock(canvas, paint, detail, MARGIN + 36f, innerY, boxW, 1)
+            }
+            traitTop += cardHeight + 24f
         }
     }
 

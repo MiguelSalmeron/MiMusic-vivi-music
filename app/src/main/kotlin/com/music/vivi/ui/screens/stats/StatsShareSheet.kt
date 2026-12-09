@@ -5,9 +5,6 @@
 
 package com.music.vivi.ui.screens.stats
 
-import android.app.Activity
-import android.content.ClipData
-import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -53,14 +50,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import com.music.vivi.R
+import com.music.vivi.ui.utils.shareBitmapAsPng
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 private data class SharePage(
     val design: StatsShareDesign,
@@ -72,6 +65,7 @@ private data class SharePage(
 @Composable
 fun StatsShareSheet(
     model: StatsShareModel,
+    initialDesign: StatsShareDesign = StatsShareDesign.TIME,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -79,6 +73,7 @@ fun StatsShareSheet(
     val designs = remember(model) {
         shareDesigns(
             hasListening = model.figureValue.isNotBlank() && model.figureValue != "0",
+            hasProfile = !model.profileTitle.isNullOrBlank() && !model.profileMetric.isNullOrBlank(),
             hasSong = !model.songTitle.isNullOrBlank(),
             hasArtist = !model.artistName.isNullOrBlank(),
             lineupCount = model.lineup.size,
@@ -86,6 +81,8 @@ fun StatsShareSheet(
     }
     var attempt by remember(model) { mutableIntStateOf(0) }
     var pages by remember(model) { mutableStateOf<List<SharePage>?>(null) }
+    var isSharing by remember(model) { mutableStateOf(false) }
+    var shareFailed by remember(model) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(model, attempt, designs) {
@@ -163,12 +160,35 @@ fun StatsShareSheet(
                 else -> {
                     ShareDesignPager(
                         pages = pages.orEmpty(),
+                        initialPage = pages.orEmpty().indexOfFirst { it.design == initialDesign }.coerceAtLeast(0),
+                        isSharing = isSharing,
                         onShare = { page ->
-                            scope.launch {
-                                shareBitmap(context, page.bitmap, page.design.name.lowercase())
+                            if (!isSharing) {
+                                isSharing = true
+                                shareFailed = false
+                                scope.launch {
+                                    try {
+                                        shareBitmapAsPng(context, page.bitmap, page.design.name.lowercase())
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        shareFailed = true
+                                    } finally {
+                                        isSharing = false
+                                    }
+                                }
                             }
                         },
                     )
+                    if (shareFailed) {
+                        Text(
+                            text = stringResource(R.string.recap_share_failed),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        )
+                    }
                 }
             }
         }
@@ -179,9 +199,11 @@ fun StatsShareSheet(
 @Composable
 private fun ShareDesignPager(
     pages: List<SharePage>,
+    initialPage: Int = 0,
+    isSharing: Boolean,
     onShare: (SharePage) -> Unit,
 ) {
-    val pagerState = rememberPagerState(pageCount = { pages.size })
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { pages.size })
     HorizontalPager(
         state = pagerState,
         contentPadding = PaddingValues(horizontal = 72.dp),
@@ -220,6 +242,7 @@ private fun ShareDesignPager(
     }
     Spacer(Modifier.height(18.dp))
     Button(
+        enabled = !isSharing,
         onClick = {
             val page = pages.getOrNull(pagerState.currentPage) ?: return@Button
             onShare(page)
@@ -230,7 +253,7 @@ private fun ShareDesignPager(
             .height(52.dp),
         shape = RoundedCornerShape(16.dp),
     ) {
-        Text(stringResource(R.string.share))
+        Text(stringResource(if (isSharing) R.string.recap_share_preparing else R.string.share))
     }
 }
 
@@ -238,29 +261,10 @@ private fun describe(design: StatsShareDesign, model: StatsShareModel): String =
     StatsShareDesign.TIME -> listOf(model.figureValue, model.figureUnit, model.periodLabel)
         .filter { it.isNotBlank() }
         .joinToString(" ")
+    StatsShareDesign.PROFILE -> listOfNotNull(model.profileTitle, model.profileMetric, model.periodLabel)
+        .filter { it.isNotBlank() }
+        .joinToString(" ")
     StatsShareDesign.SONG -> listOfNotNull(model.songTitle, model.songArtist).joinToString(", ")
     StatsShareDesign.ARTIST -> listOfNotNull(model.artistName, model.periodLabel).joinToString(", ")
     StatsShareDesign.LINEUP -> model.lineup.joinToString(", ") { it.title }.ifBlank { model.periodLabel }
-}
-
-private suspend fun shareBitmap(context: android.content.Context, bitmap: Bitmap, name: String) {
-    val uri = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "images").apply { mkdirs() }
-        val file = File(dir, "mimusic-$name-${System.currentTimeMillis()}.png")
-        FileOutputStream(file).use { stream ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-        }
-        FileProvider.getUriForFile(context, "${context.packageName}.FileProvider", file)
-    }
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "image/png"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        clipData = ClipData.newRawUri(name, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    val chooser = Intent.createChooser(send, context.getString(R.string.share))
-    if (context !is Activity) {
-        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    context.startActivity(chooser)
 }

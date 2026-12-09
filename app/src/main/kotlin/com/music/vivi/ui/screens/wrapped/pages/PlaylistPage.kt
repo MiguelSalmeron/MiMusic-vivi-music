@@ -5,166 +5,100 @@
 
 package com.music.vivi.ui.screens.wrapped.pages
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.vivi.R
 import com.music.vivi.ui.screens.wrapped.LocalWrappedManager
 import com.music.vivi.ui.screens.wrapped.PlaylistCreationState
-import com.music.vivi.ui.screens.wrapped.components.AnimatedBackground
-import com.music.vivi.ui.screens.wrapped.components.AutoResizingText
-import com.music.vivi.ui.screens.wrapped.components.ShapeType
+import com.music.vivi.ui.screens.wrapped.WrappedState
 import com.music.vivi.ui.screens.wrapped.components.RecapCoverPreview
-import com.music.vivi.ui.theme.bbh_bartle
 import kotlinx.coroutines.launch
 
 @Composable
-fun PlaylistPage() {
+fun PlaylistPage(state: WrappedState, isVisible: Boolean) {
     val manager = LocalWrappedManager.current
-    val state by manager.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val period = state.period
+    val period = state.period ?: return
+    val creation = state.playlistCreationState
+    val isBusy = creation == PlaylistCreationState.Creating
 
-    val creationState = state.playlistCreationState
-    val isBusy = creationState == PlaylistCreationState.Creating
+    StoryPageColumn {
+        Text(
+            text = stringResource(R.string.recap_playlist_header, period.label(context)),
+            modifier = Modifier.storyEntrance(isVisible),
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(24.dp))
+        RecapCoverPreview(
+            period = period,
+            topSongs = state.topSongs,
+            modifier = Modifier.storyEntrance(isVisible, 1),
+        )
+        Spacer(Modifier.height(20.dp))
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        AnimatedBackground(shapeTypes = listOf(ShapeType.Circle))
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
+        when (creation) {
+            PlaylistCreationState.Success -> Text(
+                text = stringResource(R.string.recap_playlist_updated),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.86f),
+                textAlign = TextAlign.Center,
+            )
+            PlaylistCreationState.Error -> Text(
+                text = stringResource(R.string.recap_playlist_error),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+            )
+            else -> Unit
+        }
+        if (creation == PlaylistCreationState.Success || creation == PlaylistCreationState.Error) {
+            Spacer(Modifier.height(10.dp))
+        }
+        Button(
+            onClick = { scope.launch { manager.createOrUpdatePlaylist(period) } },
+            enabled = !isBusy,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+            modifier = Modifier.storyEntrance(isVisible, 2).heightIn(min = 48.dp),
         ) {
-            AutoResizingText(
-                text = stringResource(R.string.wrapped_playlist_ready),
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontFamily = bbh_bartle,
+            if (isBusy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
                     color = Color.White,
-                    textAlign = TextAlign.Center,
-                ),
-                maxLines = 3,
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            RecapCoverPreview(
-                period = period,
-                topSongs = state.topSongs,
-                size = 220.dp,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = stringResource(
-                    R.string.recap_playlist_header,
-                    period?.label(context).orEmpty(),
-                ),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    color = Color.White.copy(alpha = 0.8f),
-                    textAlign = TextAlign.Center,
-                ),
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = period?.playlistName(context).orEmpty(),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                ),
-            )
-
-            if (creationState == PlaylistCreationState.Error) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.recap_playlist_error),
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
+                    strokeWidth = 2.dp,
                 )
-            }
-
-            Spacer(modifier = Modifier.height(32.dp))
-            Button(
-                onClick = {
-                    val target = period ?: return@Button
-                    if (!isBusy) {
-                        scope.launch {
-                            manager.createOrUpdatePlaylist(target)
-                        }
-                    }
-                },
-                enabled = !isBusy && period != null,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                modifier = Modifier.height(50.dp),
-            ) {
-                when {
-                    creationState == PlaylistCreationState.Creating -> CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
-                        color = Color.Black,
-                        strokeWidth = 2.dp,
-                    )
-
-                    creationState == PlaylistCreationState.Success -> Text(
-                        text = stringResource(R.string.recap_playlist_updated),
-                        style = androidx.compose.ui.text.TextStyle(
-                            color = Color.Black,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-
-                    creationState == PlaylistCreationState.Error -> Text(
-                        text = stringResource(R.string.recap_retry),
-                        style = androidx.compose.ui.text.TextStyle(
-                            color = Color.Black,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-
-                    state.hasPlaylist -> Text(
-                        text = stringResource(R.string.recap_playlist_update),
-                        style = androidx.compose.ui.text.TextStyle(
-                            color = Color.Black,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-
-                    else -> Text(
-                        text = stringResource(R.string.recap_playlist_create),
-                        style = androidx.compose.ui.text.TextStyle(
-                            color = Color.Black,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-                }
+            } else {
+                Text(
+                    text = stringResource(
+                        when {
+                            creation == PlaylistCreationState.Error -> R.string.recap_retry
+                            state.hasPlaylist -> R.string.recap_playlist_update
+                            else -> R.string.recap_playlist_create
+                        },
+                    ),
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }

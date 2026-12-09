@@ -277,7 +277,7 @@
     <string name="wrapped_total_albums_subtitle">álbumes únicos</string>
     <string name="wrapped_top_album_title">Tu álbum favorito es</string>
     <string name="wrapped_playlist_ready">Tu lista de reproducción personal está lista</string>
-    <string name="wrapped_top_5_albums_title">Tus 5 mejores álbumes</string>
+    <string name="wrapped_top_5_albums_title">Tus álbumes más escuchados</string>
     <string name="wrapped_album_listening_time">Has escuchado este álbum durante %d minutos</string>
     <string name="wrapped_album_listening_time_minutes">%d minutos</string>
     <string name="wrapped_no_data">No hay datos</string>
@@ -289,7 +289,7 @@
     <string name="wrapped_top_artist_title">Tu artista favorito es</string>
     <string name="wrapped_top_artist_image_content_description">Imagen del mejor artista</string>
     <string name="wrapped_top_artist_listening_time">Los has escuchado durante %d minutos</string>
-    <string name="wrapped_top_song_title">Tu canción más reproducida es</string>
+    <string name="wrapped_top_song_title">Tu canción más escuchada</string>
     <string name="wrapped_top_song_listening_time">Has escuchado durante %d minutos</string>
     <string name="wrapped_total_artists_title">Escuchaste a</string>
     <string name="wrapped_total_artists_subtitle">artistas únicos</string>
@@ -661,7 +661,35 @@
     <!-- Recap multip período -->
     <string name="recap_continuous_guidance">Los recaps se generan por semana o mes calendario.</string>
     <string name="recap_section_other_periods">Otros períodos</string>
-    <string name="recap_hub_title">Recaps</string>
+    <string name="recap_hub_title">Recaps y Wrapped</string>
+    <string name="recap_hub_wrapped">Wrapped</string>
+    <string name="recap_hub_wrapped_subtitle">Cada temporada y al cerrar el año</string>
+    <string name="recap_hub_recaps">Recaps</string>
+    <string name="recap_hub_filter_all">Todos</string>
+    <string name="recap_hub_filter_monthly">Mensuales</string>
+    <string name="recap_hub_filter_weekly">Semanales</string>
+    <string name="recap_hub_season">Temporada</string>
+    <string name="recap_hub_year">Anual</string>
+    <string name="recap_hub_month">Mensual</string>
+    <string name="recap_hub_week">Semanal</string>
+    <string name="recap_hub_empty_title">Tus historias están por llegar</string>
+    <string name="recap_hub_empty_body">Cada historia aparece cuando el período termina y reúne suficientes minutos y canciones.</string>
+    <string name="recap_hub_next_wrapped">El próximo período de Wrapped cierra el %1$s.</string>
+    <string name="recap_hub_next_recap">El próximo período semanal cierra el %1$s.</string>
+    <string name="recap_hub_filter_empty">Todavía no hay recaps de este tipo.</string>
+    <string name="recap_hub_error">No se pudieron cargar tus Recaps y Wrapped.</string>
+    <string name="recap_story_recap">Recap</string>
+    <string name="recap_share_slide">Compartir placa</string>
+    <string name="recap_share_preparing">Preparando imagen…</string>
+    <string name="recap_share_failed">No se pudo compartir esta placa</string>
+    <string name="recap_story_previous">Placa anterior</string>
+    <string name="recap_story_next">Placa siguiente</string>
+    <string name="recap_story_progress">%1$d de %2$d</string>
+    <string name="recap_story_minutes_listened">Minutos de escucha</string>
+    <string name="recap_story_year_open_title">Tu Wrapped anual sigue en curso</string>
+    <string name="recap_story_year_open_body">Estará disponible en enero de %1$d.</string>
+    <string name="recap_story_unavailable">Este recap no está disponible</string>
+    <string name="wrapped_card_ready">Tu Wrapped de %1$s está listo</string>
     <string name="recap_hub_hero_title">Tus recaps</string>
     <string name="recap_hub_hero_subtitle">Día, semana, mes, estación, semestre, año y todo el tiempo.</string>
     <string name="recap_this_week">Esta semana</string>
@@ -675,7 +703,7 @@
     <string name="recap_status_new">Nuevo</string>
     <string name="recap_status_in_progress">En curso</string>
     <string name="recap_status_seen">Visto</string>
-    <string name="recap_status_unfinished">Sin terminar</string>
+    <string name="recap_status_unfinished">A medias</string>
     <string name="recap_missing">Te faltan %1$d min y %2$d canciones</string>
     <string name="recap_empty">Escuchá un poco más para desbloquear tu primer recap</string>
     <string name="recap_loading">Cargando tus recaps</string>
@@ -815,4 +843,13 @@
     <string name="stats_show_more">Ver más</string>
     <string name="stats_show_less">Ver menos</string>
     <string name="stats_empty_period">Nada reproducido en este período</string>
+    <string name="stats_profile_badge">PERFIL DE OYENTE</string>
+    <string name="stats_profile_card_title">Tu perfil del período</string>
+    <string name="stats_profile_share">Compartir perfil</string>
+    <string name="stats_profile_peak_label">Franja pico</string>
+    <string name="stats_profile_peak_share">%1$d%% de tu escucha</string>
+    <string name="stats_profile_best_day_label">Mejor día</string>
+    <string name="stats_profile_best_day_value">%1$s · %2$d min</string>
+    <string name="stats_profile_footprint_label">Huella</string>
+    <string name="stats_profile_footprint_value">%1$d canciones · %2$d artistas</string>
 </resources>

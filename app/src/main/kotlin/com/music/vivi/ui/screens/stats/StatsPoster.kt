@@ -5,12 +5,15 @@
 
 package com.music.vivi.ui.screens.stats
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.music.vivi.R
+import com.music.vivi.ui.screens.wrapped.ListenerProfile
+import com.music.vivi.ui.screens.wrapped.ListenerProfileKind
 import com.music.vivi.ui.screens.wrapped.RecapReadState
 import com.music.vivi.ui.theme.bbhBartle
 import com.music.vivi.viewmodels.RecapCardUiState
@@ -322,4 +327,232 @@ fun StatsRecapTile(
             )
         }
     }
+}
+
+@Composable
+fun StatsProfileCard(
+    profile: ListenerProfile,
+    periodLabel: String,
+    peakLabel: String?,
+    bestDayLabel: String?,
+    onShareProfile: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val accentColor = profileAccentColor(profile.kind)
+    val metricSize = if (profile.metric >= 100L) 32.sp else 40.sp
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF170D29), Color(0xFF21163A)),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.10f),
+                shape = RoundedCornerShape(26.dp),
+            ),
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            drawCircle(
+                color = accentColor,
+                radius = size.minDimension * 0.62f,
+                center = Offset(size.width * 0.90f, size.height * 0.12f),
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(profileIconRes(profile.kind)),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.stats_profile_card_title),
+                        color = Color.White.copy(alpha = 0.82f),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (periodLabel.isNotBlank()) {
+                        Text(
+                            text = periodLabel,
+                            color = Color.White.copy(alpha = 0.64f),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (onShareProfile != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable(role = Role.Button, onClick = onShareProfile)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.IosShare,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.stats_profile_share),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(profile.titleRes),
+                        color = Color.White,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(profile.descriptionRes, profile.metric),
+                        color = Color.White.copy(alpha = 0.84f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = profile.metric.toString(),
+                        fontFamily = bbhBartle,
+                        fontSize = metricSize,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    if (profile.isPercent) {
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            text = "%",
+                            color = Color.White.copy(alpha = 0.90f),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 5.dp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            if (!peakLabel.isNullOrBlank() || !bestDayLabel.isNullOrBlank()) {
+                Spacer(Modifier.height(14.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!peakLabel.isNullOrBlank()) {
+                        ProfileInsightChip(
+                            iconRes = R.drawable.timer,
+                            text = peakLabel,
+                        )
+                    }
+                    if (!bestDayLabel.isNullOrBlank()) {
+                        ProfileInsightChip(
+                            iconRes = R.drawable.trending_up,
+                            text = bestDayLabel,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileInsightChip(
+    @DrawableRes iconRes: Int,
+    text: String,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.10f))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.88f),
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = text,
+            color = Color.White.copy(alpha = 0.92f),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@DrawableRes
+private fun profileIconRes(kind: ListenerProfileKind): Int = when (kind) {
+    ListenerProfileKind.LATE_NIGHT -> R.drawable.bedtime
+    ListenerProfileKind.ALBUMS -> R.drawable.album
+    ListenerProfileKind.REPEATER -> R.drawable.repeat
+    ListenerProfileKind.EXPLORER -> R.drawable.explore_outlined
+    ListenerProfileKind.DEVOTED -> R.drawable.person
+    ListenerProfileKind.CURIOUS -> R.drawable.sparks
+}
+
+private fun profileAccentColor(kind: ListenerProfileKind): Color = when (kind) {
+    ListenerProfileKind.LATE_NIGHT -> Color(0x4D5B6CFF)
+    ListenerProfileKind.ALBUMS -> Color(0x4DB84592)
+    ListenerProfileKind.REPEATER -> Color(0x4DE06D53)
+    ListenerProfileKind.EXPLORER -> Color(0x4D2EA89C)
+    ListenerProfileKind.DEVOTED -> Color(0x4DD94B6A)
+    ListenerProfileKind.CURIOUS -> Color(0x4D3D9BE9)
 }

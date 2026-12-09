@@ -25,6 +25,7 @@ import com.music.vivi.constants.RecapAudioMutedKey
 import com.music.vivi.utils.YTPlayerUtils
 import com.music.vivi.utils.dataStore
 import com.music.vivi.utils.get
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,19 +54,31 @@ class WrappedAudioService(
     private var pendingSongId: String? = null
     private var didApplyStart = false
     private var hasAudioFocus = false
+    private var focusInterrupted = false
+    private var isPaused = true
+    private var hasPendingTrack = false
 
     private val _isMuted = MutableStateFlow(true)
     val isMuted = _isMuted.asStateFlow()
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
-            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                updatePlayback()
+            }
+
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
-            -> player?.pause()
+            -> {
+                focusInterrupted = true
+                updatePlayback()
+            }
 
             AudioManager.AUDIOFOCUS_GAIN -> {
-                if (!_isMuted.value) player?.play()
+                hasAudioFocus = true
+                focusInterrupted = false
+                updatePlayback()
             }
         }
     }
@@ -86,13 +99,14 @@ class WrappedAudioService(
         }
     }
 
-    init {
-        scope.launch {
-            runCatching {
-                _isMuted.value = context.dataStore.data.first()[RecapAudioMutedKey] ?: true
-            }.onFailure {
-                Timber.tag("WrappedAudioService").e(it, "Could not read recap mute preference")
-            }
+    private val mutePreferenceJob = scope.launch {
+        try {
+            _isMuted.value = context.dataStore.data.first()[RecapAudioMutedKey] ?: true
+            if (!_isMuted.value && hasPendingTrack) playTrack(pendingSongId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.tag("WrappedAudioService").e(e, "Could not read recap mute preference")
         }
     }
 
@@ -101,6 +115,7 @@ class WrappedAudioService(
     }
 
     fun setMuted(muted: Boolean) {
+        mutePreferenceJob.cancel()
         if (_isMuted.value == muted) return
         _isMuted.value = muted
         scope.launch {
@@ -112,40 +127,47 @@ class WrappedAudioService(
             playbackJob?.cancel()
             releasePlayer()
             abandonFocus()
-        } else {
+        } else if (hasPendingTrack) {
             playTrack(pendingSongId)
         }
     }
 
     fun playTrack(songId: String?) {
         pendingSongId = songId
+        hasPendingTrack = true
         if (_isMuted.value) return
 
+        val mediaId = songId ?: FALLBACK_MEDIA_ID
         playbackJob?.cancel()
-        playbackJob = scope.launch {
-            if (!requestAudioFocus()) {
-                Timber.tag("WrappedAudioService").w("Audio focus denied")
-                return@launch
-            }
+        if (player?.currentMediaItem?.mediaId == mediaId) {
+            updatePlayback()
+            return
+        }
 
-            val uri = resolveUri(songId)
-            withContext(Dispatchers.Main) {
-                try {
-                    val currentPlayer = ensurePlayer()
-                    didApplyStart = false
-                    currentPlayer.setMediaItem(
-                        MediaItem.Builder()
-                            .setUri(uri)
-                            .setMediaId(songId ?: FALLBACK_MEDIA_ID)
-                            .build(),
-                    )
-                    currentPlayer.prepare()
-                    currentPlayer.play()
-                } catch (e: Exception) {
-                    Timber.tag("WrappedAudioService").e(e, "Could not start recap audio")
-                }
+        player?.pause()
+        playbackJob = scope.launch {
+            try {
+                val uri = resolveUri(songId)
+                val currentPlayer = ensurePlayer()
+                didApplyStart = false
+                currentPlayer.setMediaItem(
+                    MediaItem.Builder().setUri(uri).setMediaId(mediaId).build(),
+                )
+                currentPlayer.prepare()
+                if (!isPaused) requestAudioFocus()
+                updatePlayback()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.tag("WrappedAudioService").e(e, "Could not start recap audio")
             }
         }
+    }
+
+    private fun updatePlayback() {
+        val current = player ?: return
+        current.playWhenReady = hasAudioFocus && !focusInterrupted && !isPaused && !_isMuted.value &&
+            current.currentMediaItem?.mediaId == (pendingSongId ?: FALLBACK_MEDIA_ID)
     }
 
     private fun ensurePlayer(): ExoPlayer {
@@ -188,6 +210,8 @@ class WrappedAudioService(
             }
             val streamUrl = playbackData?.streamUrl
             if (streamUrl.isNullOrBlank()) fallback else streamUrl.toUri()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.tag("WrappedAudioService").e(e, "Falling back to the local theme")
             fallback
@@ -201,14 +225,18 @@ class WrappedAudioService(
     }
 
     fun pause() {
-        player?.pause()
+        isPaused = true
+        updatePlayback()
     }
 
     fun resume() {
-        if (!_isMuted.value) player?.play()
+        isPaused = false
+        if (!_isMuted.value && player != null) requestAudioFocus()
+        updatePlayback()
     }
 
     fun release() {
+        mutePreferenceJob.cancel()
         playbackJob?.cancel()
         player?.pause()
         releasePlayer()
@@ -228,6 +256,7 @@ class WrappedAudioService(
                 AudioManager.AUDIOFOCUS_GAIN_TRANSIENT,
             ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
+        if (hasAudioFocus) focusInterrupted = false
         return hasAudioFocus
     }
 
@@ -240,6 +269,7 @@ class WrappedAudioService(
             audioManager.abandonAudioFocus(focusListener)
         }
         hasAudioFocus = false
+        focusInterrupted = false
     }
 
     companion object {

@@ -5,6 +5,7 @@
 
 package com.music.vivi.ui.screens
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -83,11 +84,14 @@ import com.music.vivi.ui.menu.AlbumMenu
 import com.music.vivi.ui.menu.ArtistMenu
 import com.music.vivi.ui.menu.SongMenu
 import com.music.vivi.ui.screens.stats.ListeningUnit
+import com.music.vivi.ui.screens.stats.StatsProfileCard
 import com.music.vivi.ui.screens.stats.StatsRecapTile
+import com.music.vivi.ui.screens.stats.StatsShareDesign
 import com.music.vivi.ui.screens.stats.StatsShareLine
 import com.music.vivi.ui.screens.stats.StatsShareModel
 import com.music.vivi.ui.screens.stats.StatsShareSheet
 import com.music.vivi.ui.screens.stats.StatsWrappedHero
+import com.music.vivi.ui.screens.stats.formatPeakWindow
 import com.music.vivi.ui.screens.stats.listeningFigure
 import com.music.vivi.ui.screens.stats.shareDesigns
 import com.music.vivi.ui.utils.backToMain
@@ -130,8 +134,6 @@ fun StatsScreen(
     val partialBrowseIds by viewModel.partialBrowseIds.collectAsStateWithLifecycle()
     val isBeforePlaylistCoverage by viewModel.isBeforePlaylistCoverage.collectAsStateWithLifecycle()
     val playlistTrackingStartDate by viewModel.playlistTrackingStartDate.collectAsStateWithLifecycle()
-    val weeklyRecapCard by viewModel.weeklyRecapCard.collectAsStateWithLifecycle()
-    val monthlyRecapCard by viewModel.monthlyRecapCard.collectAsStateWithLifecycle()
     val contextualRecapCard by viewModel.contextualRecapCard.collectAsStateWithLifecycle()
     val firstEvent by viewModel.firstEvent.collectAsStateWithLifecycle()
     val currentDate = remember { LocalDateTime.now() }
@@ -141,15 +143,20 @@ fun StatsScreen(
     val uniqueSongsCount by viewModel.uniqueSongsCount.collectAsStateWithLifecycle()
     val uniqueArtistsCount by viewModel.uniqueArtistsCount.collectAsStateWithLifecycle()
     val uniqueAlbumsCount by viewModel.uniqueAlbumsCount.collectAsStateWithLifecycle()
+    val listenerProfileState by viewModel.listenerProfileState.collectAsStateWithLifecycle()
 
     var showHistorySheet by remember { mutableStateOf(false) }
     var showShare by remember { mutableStateOf(false) }
+    var initialShareDesign by remember { mutableStateOf(StatsShareDesign.TIME) }
     var rank by remember { mutableStateOf(StatsRank.SONGS) }
     var rankExpanded by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
     val lazyListState = rememberLazyListState()
     val selectedOption by viewModel.selectedOption.collectAsStateWithLifecycle()
+    val selectedRecapKey = remember(selectedOption, indexChips, currentDate) {
+        viewModel.closedRecapPeriod(selectedOption, indexChips, currentDate)?.key
+    }
 
     val firstDay = remember { WeekFields.of(Locale.getDefault()).firstDayOfWeek }
     val currentWeekStart = remember(currentDate, firstDay) {
@@ -255,6 +262,31 @@ fun StatsScreen(
             makeTimeString(artist.timeListened?.toLong()),
         ).filter { it.isNotBlank() }.joinToString(" · ")
     }
+    val is24Hour = DateFormat.is24HourFormat(context)
+    val dayFormatter = remember { DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()) }
+    val profileUi = listenerProfileState
+    val profileMetric = profileUi?.profile?.let {
+        if (it.isPercent) "${it.metric}%" else it.metric.toString()
+    }
+    val profileTitle = profileUi?.profile?.let { stringResource(it.titleRes) }
+    val profileDescription = profileUi?.profile?.let { stringResource(it.descriptionRes, it.metric) }
+    val profilePeakWindow = profileUi?.peakWindow?.let { formatPeakWindow(it, is24Hour) }
+    val profilePeakShare = profileUi?.peakWindow?.let {
+        stringResource(R.string.stats_profile_peak_share, it.sharePercent)
+    }
+    val profileBestDay = profileUi?.bestDayDate?.let { date ->
+        stringResource(R.string.stats_profile_best_day_value, dayFormatter.format(date), profileUi.bestDayMinutes)
+    }
+    val profileFootprint = profileUi?.let {
+        stringResource(R.string.stats_profile_footprint_value, it.uniqueSongs, it.uniqueArtists)
+    }
+    val peakCardLabel = profilePeakWindow?.let {
+        "${stringResource(R.string.stats_profile_peak_label)} · $it"
+    }
+    val bestDayCardLabel = profileBestDay?.let {
+        "${stringResource(R.string.stats_profile_best_day_label)} · $it"
+    }
+
     val shareModel = StatsShareModel(
         periodLabel = periodLabel,
         figureValue = if (totalPlayTime > 0L) figure.value else "",
@@ -280,9 +312,17 @@ fun StatsScreen(
                 artUrl = song.thumbnailUrl,
             )
         },
+        profileTitle = profileTitle,
+        profileMetric = profileMetric,
+        profileDescription = profileDescription,
+        profilePeakWindow = profilePeakWindow,
+        profilePeakShare = profilePeakShare,
+        profileBestDay = profileBestDay,
+        profileFootprint = profileFootprint,
     )
     val canShare = shareDesigns(
         hasListening = totalPlayTime > 0L,
+        hasProfile = profileUi != null,
         hasSong = topSong != null,
         hasArtist = topArtist != null,
         lineupCount = shareModel.lineup.size,
@@ -363,15 +403,39 @@ fun StatsScreen(
                     emptyLabel = if (hasActivity) null else stringResource(R.string.stats_empty_period),
                     coverUrl = topSong?.thumbnailUrl ?: topArtist?.artist?.thumbnailUrl,
                     onShare = if (canShare) {
-                        { showShare = true }
+                        {
+                            initialShareDesign = StatsShareDesign.TIME
+                            showShare = true
+                        }
                     } else {
                         null
                     },
                     modifier = Modifier.animateItem(),
                 )
             }
+            if (profileUi != null) {
+                item(key = "stats_profile") {
+                    StatsProfileCard(
+                        profile = profileUi.profile,
+                        periodLabel = periodLabel,
+                        peakLabel = peakCardLabel,
+                        bestDayLabel = bestDayCardLabel,
+                        onShareProfile = if (canShare) {
+                            {
+                                initialShareDesign = StatsShareDesign.PROFILE
+                                showShare = true
+                            }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
 
-            contextualRecapCard?.let { card ->
+            contextualRecapCard?.takeIf {
+                it.isClosed && it.isReady && it.periodKey == selectedRecapKey
+            }?.let { card ->
                 item(key = "contextual_recap_${card.periodKey}") {
                     StatsRecapTile(
                         card = card,
@@ -379,22 +443,6 @@ fun StatsScreen(
                         onSecondaryClick = null,
                         modifier = Modifier.animateItem(),
                     )
-                }
-            } ?: run {
-                if (selectedOption == OptionStats.CONTINUOUS) {
-                    item(key = "continuous_guidance") {
-                        ContinuousRecapGuidanceCard(
-                            onSelectWeek = {
-                                viewModel.selectedOption.value = OptionStats.WEEKS
-                                viewModel.indexChips.value = 0
-                            },
-                            onSelectMonth = {
-                                viewModel.selectedOption.value = OptionStats.MONTHS
-                                viewModel.indexChips.value = 0
-                            },
-                            modifier = Modifier.animateItem(),
-                        )
-                    }
                 }
             }
 
@@ -805,6 +853,7 @@ fun StatsScreen(
         if (showShare) {
             StatsShareSheet(
                 model = shareModel,
+                initialDesign = initialShareDesign,
                 onDismiss = { showShare = false },
             )
         }
@@ -819,47 +868,6 @@ fun StatsScreen(
                 uniqueAlbums = uniqueAlbumsCount,
                 periodLabel = periodLabel,
             )
-        }
-    }
-}
-
-@Composable
-private fun ContinuousRecapGuidanceCard(
-    onSelectWeek: () -> Unit,
-    onSelectMonth: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                painter = painterResource(R.drawable.sparks),
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.recap_continuous_guidance),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onSelectWeek) {
-                Text(stringResource(R.string.recap_this_week))
-            }
-            Spacer(Modifier.width(4.dp))
-            TextButton(onClick = onSelectMonth) {
-                Text(stringResource(R.string.recap_this_month))
-            }
         }
     }
 }

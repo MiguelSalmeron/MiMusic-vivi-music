@@ -20,7 +20,7 @@ class RecapPlaylistTest {
         assertEquals("RECAP_MONTH_2026-09", month.playlistId)
         assertEquals(month.playlistId, RecapPeriod.Month(2026, 9, now).playlistId)
         assertNotEquals(month.playlistId, RecapPeriod.Month(2026, 8, now).playlistId)
-        assertEquals("RECAP_ALL_TIME", RecapPeriods.allTime(now = now).playlistId)
+        assertEquals("RECAP_ALL_TIME", RecapPeriods.fromKey("ALL_TIME", now)?.playlistId)
     }
 
     @Test
@@ -35,11 +35,12 @@ class RecapPlaylistTest {
     fun playlistSongsAreTruncatedToPeriodLimit() {
         val songs = (1..60).map { "song-$it" }
 
-        assertEquals(songs.take(10), songs.take(RecapPeriods.today(now).maxPlaylistSongs))
+        val legacyDay = RecapPeriods.fromKey("DAY_2026-10-25", now)!!
+        assertEquals(songs.take(10), songs.take(legacyDay.maxPlaylistSongs))
         assertEquals(songs.take(20), songs.take(week.maxPlaylistSongs))
         assertEquals(songs.take(30), songs.take(month.maxPlaylistSongs))
         assertEquals(songs.take(50), songs.take(year.maxPlaylistSongs))
-        assertEquals(10, songs.take(RecapPeriods.today(now).maxPlaylistSongs).size)
+        assertEquals(10, songs.take(legacyDay.maxPlaylistSongs).size)
     }
 
     @Test

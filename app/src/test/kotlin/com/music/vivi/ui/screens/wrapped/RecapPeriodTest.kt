@@ -1,5 +1,10 @@
 package com.music.vivi.ui.screens.wrapped
 
+import com.music.vivi.db.entities.Event
+import com.music.vivi.db.entities.EventWithSong
+import com.music.vivi.db.entities.RecapRecordEntity
+import com.music.vivi.db.entities.Song
+import com.music.vivi.db.entities.SongEntity
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -81,44 +86,38 @@ class RecapPeriodTest {
 
     @Test
     fun halfIsCalendarSemester() {
-        assertEquals(
-            "HALF_2026-H1",
-            RecapPeriods.currentHalf(LocalDateTime.of(2026, 6, 30, 23, 0)).key,
-        )
-        assertEquals(
-            "HALF_2026-H2",
-            RecapPeriods.currentHalf(LocalDateTime.of(2026, 7, 1, 0, 0)).key,
-        )
-        assertEquals(
-            "HALF_2025-H2",
-            RecapPeriods.currentHalf(LocalDateTime.of(2026, 2, 1, 0, 0)).let {
-                (it.previous as RecapPeriod.Half).key
-            },
-        )
+        val july = LocalDateTime.of(2026, 7, 1, 0, 0)
+        val first = RecapPeriods.fromKey("HALF_2026-H1", july)!!
+        val second = RecapPeriods.fromKey("HALF_2026-H2", july)!!
+        assertEquals(july, first.endExclusive)
+        assertEquals(july, second.start)
+        assertTrue(first.isClosed)
+        assertFalse(second.isClosed)
+        assertEquals(first.key, second.previous?.key)
+        assertEquals("HALF_2025-H2", first.previous?.key)
     }
 
     @Test
-    fun yearIsOfferedOnlyFromDecember() {
-        assertNull(RecapPeriods.year(2026, LocalDateTime.of(2026, 11, 30, 23, 59)))
-        assertNotNull(RecapPeriods.year(2026, LocalDateTime.of(2026, 12, 1, 0, 0)))
-
-        val december = LocalDateTime.of(2026, 12, 15, 10, 0)
-        val current = RecapPeriods.year(2026, december)!!
+    fun yearClosesAtStartOfJanuary() {
+        val december = LocalDateTime.of(2026, 12, 31, 23, 59)
+        val january = LocalDateTime.of(2027, 1, 1, 0, 0)
+        val current = RecapPeriods.fromKey("YEAR_2026", december)!!
         assertFalse(current.isClosed)
-        assertEquals(december, current.endExclusive)
+        assertFalse(current.isEligible(900, 50))
+        assertTrue(RecapPeriods.closedCandidates(december, es).none { it.key == current.key })
 
-        val lastYear = RecapPeriods.year(2025, december)!!
-        assertTrue(lastYear.isClosed)
-        assertEquals(LocalDate.of(2026, 1, 1), lastYear.endExclusive.toLocalDate())
+        val closed = RecapPeriods.closedCandidates(january, es).single { it.key == current.key }
+        assertTrue(closed.isClosed)
+        assertEquals(january, closed.endExclusive)
+        assertTrue(closed.isEligible(900, 50))
     }
 
     @Test
-    fun allTimeStartsAtFirstEventAndIsOpen() {
-        val first = LocalDateTime.of(2024, 3, 2, 8, 30)
-        val period = RecapPeriods.allTime(first, now)
+    fun legacyAllTimeLinkCoversTheHistoryAndStaysOpen() {
+        val period = RecapPeriods.fromKey("ALL_TIME", now)!!
 
         assertEquals("ALL_TIME", period.key)
-        assertEquals(first, period.start)
+        assertEquals(LocalDate.of(1970, 1, 1).atStartOfDay(), period.start)
         assertEquals(now, period.endExclusive)
         assertFalse(period.isClosed)
         assertNull(period.previous)
@@ -143,6 +142,9 @@ class RecapPeriodTest {
         }
 
         assertNull(RecapPeriods.fromKey("MONTH_not-a-month", now, es))
+        assertNull(RecapPeriods.fromKey("MONTH_2026-13", now, es))
+        assertNull(RecapPeriods.fromKey("SEASON_2026-Q5-N", now, es))
+        assertNull(RecapPeriods.fromKey("HALF_2026-H3", now, es))
         assertNull(RecapPeriods.fromKey("nonsense", now, es))
     }
 
@@ -155,7 +157,7 @@ class RecapPeriodTest {
 
     @Test
     fun windowBoundsAreHalfOpenAndUseUtcWallClock() {
-        val day = RecapPeriods.day(LocalDate.of(2026, 10, 24), now)
+        val day = RecapPeriods.fromKey("DAY_2026-10-24", now)!!
         val start = Instant.parse("2026-10-24T00:00:00Z").toEpochMilli()
         val end = Instant.parse("2026-10-25T00:00:00Z").toEpochMilli()
 
@@ -174,19 +176,44 @@ class RecapPeriodTest {
         assertEquals(keys.size, keys.toSet().size)
         assertTrue("MONTH_2026-09" in keys)
         assertTrue("SEASON_2026-Q3-N" in keys)
-        assertTrue("HALF_2026-H1" in keys)
+        assertTrue("YEAR_2025" in keys)
         assertTrue("WEEK_2026-10-12" in keys)
-        assertTrue(candidates.none { it.key == "MONTH_2026-10" })
-        assertTrue(candidates.none { !it.isClosed })
+        assertEquals(8, candidates.count { it is RecapPeriod.Week })
+        assertEquals(4, candidates.count { it is RecapPeriod.Season })
+        assertEquals(12, candidates.count { it is RecapPeriod.Month })
+        assertEquals(1, candidates.count { it is RecapPeriod.Year })
+        assertTrue(candidates.all { it.isClosed && it.isEligible(it.minMinutes, it.minSongs) })
+    }
+
+    @Test
+    fun latestClosedForHomeDoesNotFallBackAfterBeingOpened() {
+        val january = LocalDateTime.of(2027, 1, 1, 0, 0)
+        val first = EventWithSong(
+            event = Event(songId = "song", timestamp = january.minusMonths(3), playTime = 200_000),
+            song = Song(SongEntity(id = "song", title = "Song"), emptyList()),
+        )
+        val annualKey = "YEAR_2026"
+        val preview = RecapRecordEntity(periodKey = annualKey, previewOpenedAt = january.minusDays(1))
+
+        assertEquals(
+            annualKey,
+            RecapPeriods.latestClosedUnopened(listOf(preview), january, es, first)?.key,
+        )
+        assertNull(
+            RecapPeriods.latestClosedUnopened(listOf(preview.copy(openedAt = january)), january, es, first),
+        )
+        assertNull(RecapPeriods.latestClosedUnopened(emptyList(), january, es, first.copy(
+            event = first.event.copy(timestamp = january),
+        )))
     }
 
     @Test
     fun thresholdsAndPlaylistLimitsFollowPeriodLength() {
-        val day = RecapPeriods.today(now)
+        val day = RecapPeriods.fromKey("DAY_2026-10-25", now)!!
         val week = RecapPeriods.currentWeek(now, es)
         val month = RecapPeriods.currentMonth(now)
         val season = RecapPeriods.currentSeason(now, es)
-        val year = RecapPeriods.year(2025, now)!!
+        val year = RecapPeriod.Year(2025, now)
 
         assertEquals(10L, day.minMinutes)
         assertEquals(3, day.minSongs)

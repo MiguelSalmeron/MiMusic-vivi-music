@@ -1030,7 +1030,11 @@ fun HomeScreen(
                                     ) {
                                         Text(
                                             text = stringResource(
-                                                R.string.recap_card_ready,
+                                                if (card.isWrapped) {
+                                                    R.string.wrapped_card_ready
+                                                } else {
+                                                    R.string.recap_card_ready
+                                                },
                                                 card.periodLabel,
                                             ),
                                             style = MaterialTheme.typography.headlineSmall.copy(

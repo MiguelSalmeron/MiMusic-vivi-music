@@ -1,5 +1,7 @@
 package com.music.vivi.ui.screens.wrapped
 
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,6 +13,9 @@ import org.junit.Test
 class RecapSlidesTest {
     private val now = LocalDateTime.of(2026, 10, 25, 12, 0)
     private val month = RecapPeriod.Month(2026, 9, now)
+    private val week = RecapPeriod.Week(LocalDate.of(2026, 10, 12), now, DayOfWeek.MONDAY)
+    private val season = RecapPeriod.Season(2026, 3, RecapHemisphere.NORTH, now)
+    private val year = RecapPeriod.Year(2025, now)
 
     @Test
     fun smallPeriodProducesCompactNarrative() {
@@ -25,114 +30,117 @@ class RecapSlidesTest {
             ),
         )
 
-        assertTrue(slides.size <= RecapSlides.MAX_MONTH_SLIDES)
+        assertEquals(RecapSlides.MAX_RECAP_SLIDES, slides.size)
         assertEquals(slides.size, slides.toSet().size)
         assertTrue(RecapSlideType.WELCOME in slides)
         assertTrue(RecapSlideType.MINUTES in slides)
         assertTrue(RecapSlideType.TOP_SONG in slides)
+        assertTrue(RecapSlideType.TOP_ARTIST in slides)
         assertTrue(RecapSlideType.SUMMARY in slides)
         assertFalse(RecapSlideType.PROFILE in slides)
         assertFalse(RecapSlideType.COMPARISON in slides)
     }
 
     @Test
-    fun richPeriodNeverExceedsMaxSlides() {
-        val slides = RecapSlides.build(
-            period = month,
-            input = RecapSlideInput(
-                topSongCount = 30,
-                hasAlbum = true,
-                topAlbumCount = 5,
-                hasArtist = true,
-                topArtistCount = 5,
-                uniqueSongCount = 120,
-                uniqueAlbumCount = 20,
-                uniqueArtistCount = 15,
-                hasTopPlaylist = true,
-            ),
-            comparison = RecapComparison(deltaMinutes = 40, percent = 25.0, isUp = true),
-            profile = ListenerProfile(ListenerProfileKind.ALBUMS, 62),
-            surprise = SurpriseFact.MostMusicalDay("12 October", 134),
+    fun recapsKeepTheirShortArcEvenWithLongStoryMetrics() {
+        val expected = listOf(
+            RecapSlideType.WELCOME,
+            RecapSlideType.MINUTES,
+            RecapSlideType.TOP_SONG,
+            RecapSlideType.TOP5_ARTISTS,
+            RecapSlideType.SUMMARY,
         )
-
-        assertEquals(RecapSlides.MAX_MONTH_SLIDES, slides.size)
-        assertEquals(slides.size, slides.toSet().size)
-        assertEquals(RecapSlideType.WELCOME, slides.first())
-        assertEquals(RecapSlideType.SUMMARY, slides.last())
-        assertTrue(RecapSlideType.TOP_PLAYLIST in slides)
+        listOf(week, month).forEach { period ->
+            val slides = RecapSlides.build(
+                period = period,
+                input = richInput,
+                comparison = RecapComparison(40, 25.0, true),
+                profile = ListenerProfile(ListenerProfileKind.ALBUMS, 62),
+                surprise = SurpriseFact.MostMusicalDay("12 October", 134),
+            )
+            assertEquals(expected, slides)
+        }
     }
 
     @Test
-    fun weeklySlidesNeverExceedMaxSix() {
-        val week = RecapPeriod.Week(
-            startDate = java.time.LocalDate.of(2026, 10, 19),
-            now = now,
-            firstDay = java.time.DayOfWeek.MONDAY,
-        )
-
-        val slidesWithPlaylist = RecapSlides.build(
-            period = week,
-            input = RecapSlideInput(
-                topSongCount = 5,
-                hasArtist = true,
-                topArtistCount = 3,
-                hasTopPlaylist = true,
+    fun recapsUseSongRankingWhenArtistDataIsMissing() {
+        val slides = RecapSlides.build(week, RecapSlideInput(topSongCount = 5))
+        assertEquals(
+            listOf(
+                RecapSlideType.WELCOME,
+                RecapSlideType.MINUTES,
+                RecapSlideType.TOP_SONG,
+                RecapSlideType.TOP5_SONGS,
+                RecapSlideType.SUMMARY,
             ),
+            slides,
         )
-        assertEquals(6, slidesWithPlaylist.size)
-        assertTrue(RecapSlideType.TOP_PLAYLIST in slidesWithPlaylist)
-
-        val slidesWithoutPlaylist = RecapSlides.build(
-            period = week,
-            input = RecapSlideInput(
-                topSongCount = 5,
-                hasArtist = true,
-                topArtistCount = 3,
-                hasTopPlaylist = false,
-            ),
+        assertEquals(
+            listOf(RecapSlideType.WELCOME, RecapSlideType.MINUTES, RecapSlideType.SUMMARY),
+            RecapSlides.build(week, RecapSlideInput()),
         )
-        assertEquals(5, slidesWithoutPlaylist.size)
-        assertFalse(RecapSlideType.TOP_PLAYLIST in slidesWithoutPlaylist)
     }
 
     @Test
-    fun generalPeriodReachesMinimumSlides() {
-        val season = RecapPeriod.Season(2026, 4, RecapHemisphere.NORTH, now)
-        val slides = RecapSlides.build(
-            period = season,
-            input = RecapSlideInput(topSongCount = 1, uniqueSongCount = 1),
+    fun sparseWrappedNeverInsertsSlidesWithoutData() {
+        val slides = RecapSlides.build(season, RecapSlideInput(topSongCount = 1, uniqueSongCount = 1))
+        assertEquals(
+            listOf(
+                RecapSlideType.WELCOME,
+                RecapSlideType.MINUTES,
+                RecapSlideType.TOTAL_SONGS,
+                RecapSlideType.TOP_SONG,
+                RecapSlideType.PLAYLIST,
+                RecapSlideType.SUMMARY,
+            ),
+            slides,
         )
-
-        assertEquals(RecapSlides.MIN_SLIDES, slides.size)
-        assertTrue(RecapSlideType.PLAYLIST in slides)
-        assertTrue(RecapSlideType.TOTAL_SONGS in slides)
-        assertFalse(RecapSlideType.TOP5_SONGS in slides)
-        assertFalse(RecapSlideType.TOP_ARTIST in slides)
+        assertEquals(
+            listOf(RecapSlideType.WELCOME, RecapSlideType.MINUTES, RecapSlideType.SUMMARY),
+            RecapSlides.build(year, RecapSlideInput()),
+        )
     }
 
     @Test
-    fun slidesFollowNarrativeOrder() {
-        val season = RecapPeriod.Season(2026, 4, RecapHemisphere.NORTH, now)
-        val slides = RecapSlides.build(
-            period = season,
-            input = RecapSlideInput(
-                topSongCount = 10,
-                hasAlbum = true,
-                topAlbumCount = 4,
-                hasArtist = true,
-                topArtistCount = 4,
-                uniqueSongCount = 40,
-                uniqueAlbumCount = 8,
-                uniqueArtistCount = 6,
-            ),
+    fun richWrappedIncludesCoreDetailsInNarrativeOrder() {
+        val expected = listOf(
+            RecapSlideType.WELCOME,
+            RecapSlideType.MINUTES,
+            RecapSlideType.TOP_SONG,
+            RecapSlideType.TOP5_ALBUMS,
+            RecapSlideType.TOP5_ARTISTS,
+            RecapSlideType.COMPARISON,
+            RecapSlideType.PROFILE,
+            RecapSlideType.SURPRISE,
+            RecapSlideType.PLAYLIST,
+            RecapSlideType.SUMMARY,
         )
-
-        assertEquals(RecapSlideType.WELCOME, slides.first())
-        assertEquals(RecapSlideType.MINUTES, slides[1])
-        assertTrue(slides.indexOf(RecapSlideType.TOP_SONG) < slides.indexOf(RecapSlideType.TOP5_SONGS))
-        assertTrue(slides.indexOf(RecapSlideType.TOP_ALBUM) < slides.indexOf(RecapSlideType.TOP_ARTIST))
-        assertEquals(RecapSlideType.SUMMARY, slides.last())
+        listOf(season, year).forEach { period ->
+            val slides = RecapSlides.build(
+                period = period,
+                input = richInput,
+                comparison = RecapComparison(40, 25.0, true),
+                profile = ListenerProfile(ListenerProfileKind.ALBUMS, 62),
+                surprise = SurpriseFact.MostMusicalDay("12 October", 134),
+            )
+            assertEquals(expected, slides)
+            assertEquals(RecapSlides.MAX_WRAPPED_SLIDES, slides.size)
+            assertTrue(RecapSlides.build(period, richInput).size in
+                RecapSlides.MIN_WRAPPED_SLIDES..RecapSlides.MAX_WRAPPED_SLIDES)
+        }
     }
+
+    private val richInput = RecapSlideInput(
+        topSongCount = 30,
+        hasAlbum = true,
+        topAlbumCount = 5,
+        hasArtist = true,
+        topArtistCount = 5,
+        uniqueSongCount = 120,
+        uniqueAlbumCount = 20,
+        uniqueArtistCount = 15,
+        hasTopPlaylist = true,
+    )
 
     @Test
     fun comparisonRequiresMeaningfulChangeInBothTerms() {

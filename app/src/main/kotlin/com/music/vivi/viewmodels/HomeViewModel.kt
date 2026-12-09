@@ -63,6 +63,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -73,8 +74,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.ensureActive
@@ -104,6 +109,7 @@ data class CommunityPlaylistItem(
 data class WrappedCardState(
     val periodKey: String,
     val periodLabel: String,
+    val isWrapped: Boolean,
 )
 
 @HiltViewModel
@@ -290,27 +296,38 @@ class HomeViewModel @Inject constructor(
     val accountName = MutableStateFlow("Guest")
     val accountImageUrl = MutableStateFlow<String?>(null)
 
-    /** Card shown only when the user enabled it and a closed recap is still unopened. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     val wrappedCard: StateFlow<WrappedCardState?> =
         combine(
             context.dataStore.data
-                .map { it[ShowWrappedCardKey] ?: false }
+                .map { (it[ShowWrappedCardKey] ?: false) to (it[HideVideoSongsKey] ?: false) }
                 .distinctUntilChanged(),
             database.recapRecords(),
             database.firstEvent(),
-        ) { showCard, records, firstEvent ->
+        ) { (showCard, hideVideos), records, firstEvent ->
             if (!showCard) return@combine null
-            val period = RecapPeriods.latestClosedUnopened(
+            RecapPeriods.latestClosedUnopened(
                 records = records,
                 now = LocalDateTime.now(),
                 locale = Locale.getDefault(),
                 firstEvent = firstEvent,
-            ) ?: return@combine null
-            WrappedCardState(
-                periodKey = period.key,
-                periodLabel = period.label(context),
-            )
-        }.stateIn(viewModelScope, SharingStarted.Lazily, null)
+            )?.let { it to hideVideos }
+        }.distinctUntilChangedBy { candidate -> candidate?.let { (period, hideVideos) -> period.key to hideVideos } }
+            .flatMapLatest { candidate ->
+                if (candidate == null) return@flatMapLatest flowOf(null)
+                val (period, hideVideos) = candidate
+                database.periodStats(
+                    fromTimeStamp = period.fromMillis,
+                    toTimeStamp = period.toExclusiveMillis,
+                    excludeVideos = hideVideos,
+                ).map { stats ->
+                    if (period.isEligible(stats.totalPlayTime / 60_000L, stats.uniqueSongs)) {
+                        WrappedCardState(period.key, period.label(context), period.isWrapped)
+                    } else {
+                        null
+                    }
+                }.onStart { emit(null) }
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), null)
 
     fun togglePin(item: YTItem) {
         viewModelScope.launch(Dispatchers.IO) {

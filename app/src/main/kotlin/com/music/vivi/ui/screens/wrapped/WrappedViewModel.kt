@@ -14,6 +14,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,20 +48,20 @@ class WrappedViewModel @Inject constructor(
 
     init {
         val period = period
-        if (period == null) {
+        if (period == null || (period is RecapPeriod.Year && !period.isClosed)) {
             _resumePage.value = 0
         } else {
             viewModelScope.launch(Dispatchers.IO) {
+                val savedPage = resolveResumePage(period)
                 markOpened(period)
-            }
-            viewModelScope.launch(Dispatchers.IO) {
-                _resumePage.value = resolveResumePage(period)
+                _resumePage.value = savedPage
             }
         }
     }
 
     suspend fun prepareRecap() = withContext(Dispatchers.IO) {
         val currentPeriod = period ?: return@withContext
+        if (currentPeriod is RecapPeriod.Year && !currentPeriod.isClosed) return@withContext
         try {
             wrappedManager.prepare(currentPeriod)
             wrappedManager.migrateLegacyCover(currentPeriod)
@@ -97,7 +98,8 @@ class WrappedViewModel @Inject constructor(
         if (record.lastPageIndex <= 0) return 0
 
         val updatedAt = record.lastPageUpdatedAt ?: return 0
-        val withinResumeWindow = updatedAt.isAfter(LocalDateTime.now().minusHours(24))
+        val withinResumeWindow = !updatedAt.isBefore(relevantOpened) &&
+            updatedAt.isAfter(LocalDateTime.now().minusHours(24))
         return if (withinResumeWindow) record.lastPageIndex else 0
     }
 
@@ -109,10 +111,17 @@ class WrappedViewModel @Inject constructor(
         }
     }
 
-    fun onClose(index: Int, slideCount: Int) {
-        pageJob?.cancel()
-        pageJob = viewModelScope.launch(Dispatchers.IO) {
-            saveProgress(index, completed = slideCount > 0 && index == slideCount - 1)
+    suspend fun onClose(index: Int, slideCount: Int) {
+        if (slideCount <= 0) return
+        pageJob?.cancelAndJoin()
+        try {
+            withContext(Dispatchers.IO) {
+                saveProgress(index, completed = index == slideCount - 1)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.tag("WrappedViewModel").e(e, "Could not save recap progress on close")
         }
     }
 

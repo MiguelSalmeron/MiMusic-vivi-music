@@ -16,13 +16,21 @@ import java.security.MessageDigest
 import com.music.vivi.constants.PlaylistTrackingStartDateKey
 import com.music.vivi.constants.statToPeriod
 import com.music.vivi.db.MusicDatabase
+import com.music.vivi.db.entities.PlayTimeByDay
+import com.music.vivi.db.entities.PlayTimeByHour
 import com.music.vivi.db.entities.PlaylistOriginEntity
 import com.music.vivi.repositories.PlaylistMembershipRepository
 import com.music.vivi.ui.screens.OptionStats
+import com.music.vivi.ui.screens.stats.PeakListeningWindow
+import com.music.vivi.ui.screens.stats.bestMusicalDay
+import com.music.vivi.ui.screens.stats.computePeakWindow
+import com.music.vivi.ui.screens.wrapped.ListenerProfile
+import com.music.vivi.ui.screens.wrapped.ListenerProfileStats
 import com.music.vivi.ui.screens.wrapped.RecapPeriod
 import com.music.vivi.ui.screens.wrapped.RecapPeriods
 import com.music.vivi.ui.screens.wrapped.RecapReadState
 import com.music.vivi.ui.screens.wrapped.TopPlaylist
+import com.music.vivi.ui.screens.wrapped.computeListenerProfile
 import com.music.vivi.ui.screens.wrapped.readState
 import com.music.vivi.utils.PlaylistCandidate
 import com.music.vivi.utils.PlaylistEstimationCalculator
@@ -42,19 +50,16 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.time.temporal.TemporalAdjusters
-import java.time.temporal.WeekFields
 import java.util.Locale
 import javax.inject.Inject
-
-private const val WEEK_CLOSED_LOOKBACK = 8
-private const val MONTH_CLOSED_LOOKBACK = 6
 
 data class RecapCardUiState(
     val titleRes: Int,
@@ -70,6 +75,15 @@ data class RecapCardUiState(
     val thumbnailUrl: String? = null,
     val secondaryPeriodKey: String? = null,
     val secondaryLabelRes: Int? = null,
+)
+
+data class StatsListenerProfileUi(
+    val profile: ListenerProfile,
+    val peakWindow: PeakListeningWindow?,
+    val bestDayDate: LocalDate?,
+    val bestDayMinutes: Long,
+    val uniqueSongs: Int,
+    val uniqueArtists: Int,
 )
 
 enum class PlaylistStatsMode {
@@ -240,6 +254,95 @@ constructor(
                     toTimeStamp = toTimeStamp,
                 )
             }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    private fun exclusiveEnd(toTimeStamp: Long): Long =
+        if (toTimeStamp == Long.MAX_VALUE) Long.MAX_VALUE else toTimeStamp + 1L
+
+    private val hourlyPlayTime: StateFlow<List<PlayTimeByHour>> =
+        combine(
+            selectedOption,
+            indexChips,
+            context.dataStore.data.map { it[HideVideoSongsKey] ?: false }.distinctUntilChanged(),
+        ) { selection, t, hideVideos -> Triple(selection, t, hideVideos) }
+            .flatMapLatest { (selection, t, hideVideos) ->
+                val (fromTimeStamp, toTimeStamp) = getPeriodRange(selection, t)
+                database.hourlyPlayTimeFiltered(
+                    fromTimeStamp = fromTimeStamp,
+                    toTimeStamp = exclusiveEnd(toTimeStamp),
+                    excludeVideos = hideVideos,
+                )
+            }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    private val dailyPlayTime: StateFlow<List<PlayTimeByDay>> =
+        combine(
+            selectedOption,
+            indexChips,
+            context.dataStore.data.map { it[HideVideoSongsKey] ?: false }.distinctUntilChanged(),
+        ) { selection, t, hideVideos -> Triple(selection, t, hideVideos) }
+            .flatMapLatest { (selection, t, hideVideos) ->
+                val (fromTimeStamp, toTimeStamp) = getPeriodRange(selection, t)
+                database.dailyPlayTimeFiltered(
+                    fromTimeStamp = fromTimeStamp,
+                    toTimeStamp = exclusiveEnd(toTimeStamp),
+                    excludeVideos = hideVideos,
+                )
+            }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val listenerProfileState: StateFlow<StatsListenerProfileUi?> =
+        combine(
+            combine(totalPlayTime, hourlyPlayTime, dailyPlayTime) { total, hourly, daily ->
+                Triple(total, hourly, daily)
+            },
+            combine(
+                mostPlayedSongsStats,
+                mostPlayedArtists,
+                mostPlayedAlbums,
+                uniqueSongsCount,
+                uniqueArtistsCount,
+            ) { songs, artists, albums, uniqueSongs, uniqueArtists ->
+                ListenerRankSnapshot(songs, artists, albums, uniqueSongs, uniqueArtists)
+            },
+        ) { (totalTime, hourly, daily), rankSnapshot ->
+            val effectiveTotal = if (hourly.isNotEmpty()) hourly.sumOf { it.playTime } else totalTime
+            if (effectiveTotal <= 0L) return@combine null
+            val songs = rankSnapshot.songs
+            val lateNightPlayTime = hourly.filter { it.hour in 0..5 }.sumOf { it.playTime }
+            val topSong = songs.firstOrNull()
+            val topArtist = rankSnapshot.artists.firstOrNull()
+            val topAlbum = rankSnapshot.albums.firstOrNull()
+            val totalPlays = songs.sumOf { it.songCountListened }
+            val profile = computeListenerProfile(
+                ListenerProfileStats(
+                    totalPlayTime = effectiveTotal,
+                    lateNightPlayTime = lateNightPlayTime,
+                    topAlbumTime = topAlbum?.timeListened ?: 0L,
+                    topArtistTime = topArtist?.timeListened?.toLong() ?: 0L,
+                    topSongTime = topSong?.timeListened ?: 0L,
+                    topSongPlays = topSong?.songCountListened ?: 0,
+                    uniqueSongCount = rankSnapshot.uniqueSongs,
+                    uniqueArtistCount = rankSnapshot.uniqueArtists,
+                    totalPlays = totalPlays,
+                ),
+            ) ?: return@combine null
+            val peakWindow = computePeakWindow(hourly, effectiveTotal)
+            val bestDay = bestMusicalDay(daily)
+            StatsListenerProfileUi(
+                profile = profile,
+                peakWindow = peakWindow,
+                bestDayDate = bestDay?.first,
+                bestDayMinutes = bestDay?.second ?: 0L,
+                uniqueSongs = rankSnapshot.uniqueSongs,
+                uniqueArtists = rankSnapshot.uniqueArtists,
+            )
+        }.stateIn(viewModelScope, SharingStarted.Lazily, null)
+
+    private data class ListenerRankSnapshot(
+        val songs: List<com.music.vivi.db.entities.SongWithStats>,
+        val artists: List<com.music.vivi.db.entities.Artist>,
+        val albums: List<com.music.vivi.db.entities.Album>,
+        val uniqueSongs: Int,
+        val uniqueArtists: Int,
+    )
 
     val selectedPlaylistMode = MutableStateFlow<PlaylistStatsMode?>(null)
 
@@ -474,231 +577,70 @@ constructor(
             fromTimeStamp < trackingStartDate
         }.stateIn(viewModelScope, SharingStarted.Lazily, false)
 
-    val weeklyRecapCard: StateFlow<RecapCardUiState?> =
-        combine(
-            database.recapRecords(),
-            database.firstEvent(),
-            context.dataStore.data.map { it[HideVideoSongsKey] ?: false }.distinctUntilChanged(),
-        ) { records, firstEvent, hideVideos ->
-            Triple(records, firstEvent, hideVideos)
-        }.flatMapLatest { (records, _, hideVideos) ->
-            flow {
-                val now = LocalDateTime.now()
-                val locale = Locale.getDefault()
-                val recordMap = records.associateBy { it.periodKey }
-                val lastClosed = RecapPeriods.lastClosedWeek(now, locale)
-                val currentWeek = RecapPeriods.currentWeek(now, locale)
-
-                val closedCard = findEligibleClosed(lastClosed, WEEK_CLOSED_LOOKBACK, hideVideos)
-
-                if (closedCard != null) {
-                    val offered = closedCard.period
-
-                    emit(
-                        RecapCardUiState(
-                            titleRes = R.string.stats_your_week,
-                            periodKey = offered.key,
-                            periodLabel = offered.label(context),
-                            isClosed = true,
-                            isReady = true,
-                            minutes = closedCard.minutes,
-                            targetMinutes = offered.minMinutes,
-                            songsCount = closedCard.songs,
-                            targetSongs = offered.minSongs,
-                            readStatus = recordMap[offered.key].readState(offered),
-                            thumbnailUrl = topSongThumbnail(offered, hideVideos),
-                            secondaryPeriodKey = currentWeek.key,
-                            secondaryLabelRes = R.string.stats_view_current_week,
-                        )
-                    )
-                } else {
-                    val current = measurePeriod(currentWeek, hideVideos)
-
-                    emit(
-                        RecapCardUiState(
-                            titleRes = R.string.stats_your_week,
-                            periodKey = currentWeek.key,
-                            periodLabel = currentWeek.label(context),
-                            isClosed = false,
-                            isReady = current.minutes >= currentWeek.minMinutes && current.songs >= currentWeek.minSongs,
-                            minutes = current.minutes,
-                            targetMinutes = currentWeek.minMinutes,
-                            songsCount = current.songs,
-                            targetSongs = currentWeek.minSongs,
-                            readStatus = recordMap[currentWeek.key].readState(currentWeek),
-                            thumbnailUrl = topSongThumbnail(currentWeek, hideVideos),
-                            secondaryPeriodKey = null,
-                            secondaryLabelRes = null,
-                        )
-                    )
-                }
-            }
-        }.stateIn(viewModelScope, SharingStarted.Lazily, null)
-
-    val monthlyRecapCard: StateFlow<RecapCardUiState?> =
-        combine(
-            database.recapRecords(),
-            database.firstEvent(),
-            context.dataStore.data.map { it[HideVideoSongsKey] ?: false }.distinctUntilChanged(),
-        ) { records, firstEvent, hideVideos ->
-            Triple(records, firstEvent, hideVideos)
-        }.flatMapLatest { (records, _, hideVideos) ->
-            flow {
-                val now = LocalDateTime.now()
-                val recordMap = records.associateBy { it.periodKey }
-                val previousMonth = RecapPeriods.previousMonth(now)
-                val currentMonth = RecapPeriods.currentMonth(now)
-
-                val closedCard = findEligibleClosed(previousMonth, MONTH_CLOSED_LOOKBACK, hideVideos)
-
-                if (closedCard != null) {
-                    val offered = closedCard.period
-
-                    emit(
-                        RecapCardUiState(
-                            titleRes = R.string.stats_your_month,
-                            periodKey = offered.key,
-                            periodLabel = offered.label(context),
-                            isClosed = true,
-                            isReady = true,
-                            minutes = closedCard.minutes,
-                            targetMinutes = offered.minMinutes,
-                            songsCount = closedCard.songs,
-                            targetSongs = offered.minSongs,
-                            readStatus = recordMap[offered.key].readState(offered),
-                            thumbnailUrl = topSongThumbnail(offered, hideVideos),
-                            secondaryPeriodKey = currentMonth.key,
-                            secondaryLabelRes = R.string.stats_view_current_month,
-                        )
-                    )
-                } else {
-                    val current = measurePeriod(currentMonth, hideVideos)
-
-                    emit(
-                        RecapCardUiState(
-                            titleRes = R.string.stats_your_month,
-                            periodKey = currentMonth.key,
-                            periodLabel = currentMonth.label(context),
-                            isClosed = false,
-                            isReady = current.minutes >= currentMonth.minMinutes && current.songs >= currentMonth.minSongs,
-                            minutes = current.minutes,
-                            targetMinutes = currentMonth.minMinutes,
-                            songsCount = current.songs,
-                            targetSongs = currentMonth.minSongs,
-                            readStatus = recordMap[currentMonth.key].readState(currentMonth),
-                            thumbnailUrl = topSongThumbnail(currentMonth, hideVideos),
-                            secondaryPeriodKey = null,
-                            secondaryLabelRes = null,
-                        )
-                    )
-                }
-            }
-        }.stateIn(viewModelScope, SharingStarted.Lazily, null)
+    fun closedRecapPeriod(selection: OptionStats, index: Int, now: LocalDateTime): RecapPeriod? {
+        if (index <= 0) return null
+        val date = now.toLocalDate()
+        return when (selection) {
+            OptionStats.WEEKS -> RecapPeriods.weekOf(date.minusWeeks(index.toLong()), now, Locale.getDefault())
+            OptionStats.MONTHS -> date.minusMonths(index.toLong()).let { RecapPeriod.Month(it.year, it.monthValue, now) }
+            OptionStats.YEARS -> RecapPeriod.Year(now.year - index, now)
+            OptionStats.CONTINUOUS -> null
+        }?.takeIf { it.isClosed }
+    }
 
     val contextualRecapCard: StateFlow<RecapCardUiState?> =
         combine(
             selectedOption,
             indexChips,
-            database.recapRecords(),
             context.dataStore.data.map { it[HideVideoSongsKey] ?: false }.distinctUntilChanged(),
-        ) { selection, t, records, hideVideos ->
-            val now = LocalDateTime.now()
-            val recordMap = records.associateBy { it.periodKey }
-            val firstDay = WeekFields.of(Locale.getDefault()).firstDayOfWeek
+        ) { selection, index, hideVideos ->
+            closedRecapPeriod(selection, index, LocalDateTime.now()) to hideVideos
+        }.flatMapLatest { (period, hideVideos) ->
+            if (period == null) return@flatMapLatest flowOf(null)
 
-            val period: RecapPeriod? = when (selection) {
-                OptionStats.WEEKS -> {
-                    val currentStart = now.toLocalDate().with(TemporalAdjusters.previousOrSame(firstDay))
-                    val weekStart = currentStart.minusWeeks(t.toLong())
-                    RecapPeriod.Week(weekStart, now, firstDay)
-                }
-                OptionStats.MONTHS -> {
-                    val currentStart = now.toLocalDate().withDayOfMonth(1)
-                    val targetMonth = currentStart.minusMonths(t.toLong())
-                    RecapPeriod.Month(targetMonth.year, targetMonth.monthValue, now)
-                }
-                OptionStats.YEARS -> {
-                    val targetYear = now.year - t
-                    RecapPeriod.Year(targetYear, now)
-                }
-                OptionStats.CONTINUOUS -> null
-            }
-
-            if (period != null) {
-                val progress = measurePeriod(period, hideVideos)
-                val isReady = progress.minutes >= period.minMinutes && progress.songs >= period.minSongs
-                val titleRes = when (selection) {
-                    OptionStats.WEEKS -> if (!period.isClosed) R.string.stats_your_week else R.string.recap_this_week
-                    OptionStats.MONTHS -> if (!period.isClosed) R.string.stats_your_month else R.string.recap_this_month
-                    else -> R.string.stats_your_recaps
-                }
+            database.periodStats(
+                fromTimeStamp = period.fromMillis,
+                toTimeStamp = period.toExclusiveMillis,
+                excludeVideos = hideVideos,
+            ).distinctUntilChanged().map { stats ->
+                val minutes = stats.totalPlayTime / 60_000L
+                if (!period.isEligible(minutes, stats.uniqueSongs)) return@map null
 
                 RecapCardUiState(
-                    titleRes = titleRes,
+                    titleRes = when (period) {
+                        is RecapPeriod.Week -> R.string.stats_your_week
+                        is RecapPeriod.Month -> R.string.stats_your_month
+                        else -> R.string.recap_hub_wrapped
+                    },
                     periodKey = period.key,
                     periodLabel = period.label(context),
-                    isClosed = period.isClosed,
-                    isReady = isReady,
-                    minutes = progress.minutes,
+                    isClosed = true,
+                    isReady = true,
+                    minutes = minutes,
                     targetMinutes = period.minMinutes,
-                    songsCount = progress.songs,
+                    songsCount = stats.uniqueSongs,
                     targetSongs = period.minSongs,
-                    readStatus = recordMap[period.key].readState(period),
+                    readStatus = RecapReadState.NEW,
                     thumbnailUrl = topSongThumbnail(period, hideVideos),
-                    secondaryPeriodKey = null,
-                    secondaryLabelRes = null,
                 )
-            } else {
-                null
-            }
-        }.stateIn(viewModelScope, SharingStarted.Lazily, null)
-
-    /** Last closed period that reaches its own threshold, searched newest first. */
-    private suspend fun findEligibleClosed(
-        first: RecapPeriod,
-        maxLookback: Int,
-        hideVideos: Boolean,
-    ): PeriodProgress? {
-        var candidate: RecapPeriod? = first
-        var inspected = 0
-        while (candidate != null && inspected < maxLookback) {
-            val progress = measurePeriod(candidate, hideVideos)
-            if (progress.minutes >= candidate.minMinutes && progress.songs >= candidate.minSongs) {
-                return progress
-            }
-            candidate = candidate.previous
-            inspected++
-        }
-        return null
-    }
-
-    private suspend fun measurePeriod(period: RecapPeriod, hideVideos: Boolean): PeriodProgress {
-        val stats = database.periodStats(
-            fromTimeStamp = period.fromMillis,
-            toTimeStamp = period.toExclusiveMillis,
-            excludeVideos = hideVideos,
-        ).first()
-        return PeriodProgress(
-            period = period,
-            minutes = stats.totalPlayTime / 1000 / 60,
-            songs = stats.uniqueSongs,
-        )
-    }
+            }.combine(database.recapRecord(period.key)) { card, record ->
+                card?.copy(readStatus = record.readState(period))
+            }.onStart { emit(null) }
+                .catch { failure ->
+                    reportException(failure)
+                    emit(null)
+                }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), null)
 
     private suspend fun topSongThumbnail(period: RecapPeriod, hideVideos: Boolean): String? =
         database.mostPlayedSongsStats(
             fromTimeStamp = period.fromMillis - 1,
-            limit = 5,
+            limit = 1,
             toTimeStamp = period.toInclusiveMillis,
+            excludeVideos = hideVideos,
         ).first()
-            .firstOrNull { !hideVideos || !it.isVideo }
+            .firstOrNull()
             ?.thumbnailUrl
-
-    private data class PeriodProgress(
-        val period: RecapPeriod,
-        val minutes: Long,
-        val songs: Int,
-    )
 
     val firstEvent =
         database

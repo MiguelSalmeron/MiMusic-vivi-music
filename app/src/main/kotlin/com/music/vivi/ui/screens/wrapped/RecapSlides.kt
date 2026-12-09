@@ -124,10 +124,10 @@ object RecapSlides {
         RecapSlideType.SUMMARY,
     )
 
-    const val MAX_SLIDES = 10
-    const val MIN_SLIDES = 6
-    const val MAX_WEEK_SLIDES = 6
-    const val MAX_MONTH_SLIDES = 8
+    const val MIN_RECAP_SLIDES = 3
+    const val MAX_RECAP_SLIDES = 5
+    const val MIN_WRAPPED_SLIDES = 8
+    const val MAX_WRAPPED_SLIDES = 10
 
     fun build(
         period: RecapPeriod,
@@ -135,91 +135,65 @@ object RecapSlides {
         comparison: RecapComparison? = null,
         profile: ListenerProfile? = null,
         surprise: SurpriseFact? = null,
-    ): List<RecapSlideType> {
-        return when (period) {
-            is RecapPeriod.Week -> buildWeekly(input)
-            is RecapPeriod.Month -> buildMonthly(input, comparison)
-            else -> buildGeneral(period, input, comparison, profile, surprise)
+    ): List<RecapSlideType> =
+        if (period is RecapPeriod.Week || period is RecapPeriod.Month) {
+            buildRecap(input)
+        } else {
+            buildExtended(period, input, comparison, profile, surprise)
         }
+
+    private fun buildRecap(input: RecapSlideInput): List<RecapSlideType> = buildList(MAX_RECAP_SLIDES) {
+        add(RecapSlideType.WELCOME)
+        add(RecapSlideType.MINUTES)
+        if (input.topSongCount > 0) add(RecapSlideType.TOP_SONG)
+        when {
+            input.topArtistCount >= 3 -> add(RecapSlideType.TOP5_ARTISTS)
+            input.hasArtist -> add(RecapSlideType.TOP_ARTIST)
+            input.topSongCount >= 3 -> add(RecapSlideType.TOP5_SONGS)
+        }
+        add(RecapSlideType.SUMMARY)
     }
 
-    private fun buildWeekly(input: RecapSlideInput): List<RecapSlideType> = buildList {
-        add(RecapSlideType.WELCOME)
-        add(RecapSlideType.MINUTES)
-        if (input.topSongCount > 0) add(RecapSlideType.TOP_SONG)
-        if (input.topArtistCount >= 3) {
-            add(RecapSlideType.TOP5_ARTISTS)
-        } else if (input.hasArtist) {
-            add(RecapSlideType.TOP_ARTIST)
-        }
-        if (input.hasTopPlaylist) {
-            add(RecapSlideType.TOP_PLAYLIST)
-        }
-        add(RecapSlideType.SUMMARY)
-    }.distinct().sortedBy { narrativeOrder.indexOf(it) }.take(MAX_WEEK_SLIDES)
-
-    private fun buildMonthly(
-        input: RecapSlideInput,
-        comparison: RecapComparison?,
-    ): List<RecapSlideType> = buildList {
-        add(RecapSlideType.WELCOME)
-        add(RecapSlideType.MINUTES)
-        if (input.topSongCount > 0) add(RecapSlideType.TOP_SONG)
-        if (input.topSongCount >= 3) add(RecapSlideType.TOP5_SONGS)
-        if (input.topArtistCount >= 3) {
-            add(RecapSlideType.TOP5_ARTISTS)
-        } else if (input.hasArtist) {
-            add(RecapSlideType.TOP_ARTIST)
-        }
-        if (input.hasTopPlaylist) add(RecapSlideType.TOP_PLAYLIST)
-        if (comparison != null) add(RecapSlideType.COMPARISON)
-        add(RecapSlideType.SUMMARY)
-    }.distinct().sortedBy { narrativeOrder.indexOf(it) }.take(MAX_MONTH_SLIDES)
-
-    private fun buildGeneral(
+    private fun buildExtended(
         period: RecapPeriod,
         input: RecapSlideInput,
         comparison: RecapComparison?,
         profile: ListenerProfile?,
         surprise: SurpriseFact?,
     ): List<RecapSlideType> {
-        val mandatory = listOf(
-            RecapSlideType.WELCOME,
-            RecapSlideType.MINUTES,
-            RecapSlideType.TOP_SONG,
-            RecapSlideType.SUMMARY,
-        )
+        val required = buildList {
+            add(RecapSlideType.WELCOME)
+            add(RecapSlideType.MINUTES)
+            if (input.topSongCount > 0) add(RecapSlideType.TOP_SONG)
+            add(RecapSlideType.SUMMARY)
+        }
 
-        val optionals = buildList {
-            if (input.topSongCount >= 3) add(RecapSlideType.TOP5_SONGS)
-            if (input.hasAlbum) add(RecapSlideType.TOP_ALBUM)
-            if (input.hasArtist) add(RecapSlideType.TOP_ARTIST)
-            if (input.hasTopPlaylist) add(RecapSlideType.TOP_PLAYLIST)
-            if (input.topSongCount > 0) add(RecapSlideType.PLAYLIST)
+        val detail = buildList {
+            when {
+                input.topAlbumCount >= 3 -> add(RecapSlideType.TOP5_ALBUMS)
+                input.hasAlbum -> add(RecapSlideType.TOP_ALBUM)
+            }
+            when {
+                input.topArtistCount >= 3 -> add(RecapSlideType.TOP5_ARTISTS)
+                input.hasArtist -> add(RecapSlideType.TOP_ARTIST)
+            }
             if (period.supportsProfile && profile != null) add(RecapSlideType.PROFILE)
-            if (comparison != null) add(RecapSlideType.COMPARISON)
-            if (input.topAlbumCount >= 3) add(RecapSlideType.TOP5_ALBUMS)
-            if (input.topArtistCount >= 3) add(RecapSlideType.TOP5_ARTISTS)
             if (surprise != null) add(RecapSlideType.SURPRISE)
+            if (comparison != null) add(RecapSlideType.COMPARISON)
+            if (input.topSongCount > 0) add(RecapSlideType.PLAYLIST)
+            if (input.hasTopPlaylist) add(RecapSlideType.TOP_PLAYLIST)
+            if (input.topSongCount >= 3) add(RecapSlideType.TOP5_SONGS)
+        }
+
+        val selected = required + detail.take(MAX_WRAPPED_SLIDES - required.size)
+        val counts = buildList {
             if (input.uniqueSongCount > 0) add(RecapSlideType.TOTAL_SONGS)
             if (input.uniqueAlbumCount > 0) add(RecapSlideType.TOTAL_ALBUMS)
             if (input.uniqueArtistCount > 0) add(RecapSlideType.TOTAL_ARTISTS)
         }
 
-        val selected = (mandatory + optionals.take(MAX_SLIDES - mandatory.size)).toMutableList()
-
-        if (selected.size < MIN_SLIDES) {
-            listOf(
-                RecapSlideType.TOTAL_SONGS,
-                RecapSlideType.TOTAL_ALBUMS,
-                RecapSlideType.TOTAL_ARTISTS,
-            ).filter { it in optionals && it !in selected }
-                .forEach { if (selected.size < MIN_SLIDES) selected.add(it) }
-        }
-
-        return selected
-            .distinct()
-            .sortedBy { narrativeOrder.indexOf(it) }
+        return (selected + counts.take((MIN_WRAPPED_SLIDES - selected.size).coerceAtLeast(0)))
+            .sortedBy(narrativeOrder::indexOf)
     }
 }
 

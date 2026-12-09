@@ -6,6 +6,7 @@
 package com.music.vivi.ui.screens.wrapped
 
 import android.content.Context
+import androidx.annotation.StringRes
 import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,98 +15,248 @@ import com.music.vivi.constants.HideVideoSongsKey
 import com.music.vivi.constants.RecapNotificationsEnabledKey
 import com.music.vivi.constants.RecapNotificationsOfferedKey
 import com.music.vivi.db.DatabaseDao
-import com.music.vivi.db.entities.RecapRecordEntity
 import com.music.vivi.utils.dataStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.Locale
 import javax.inject.Inject
 
-enum class RecapStatus {
-    NEW,
-    IN_PROGRESS,
-    SEEN,
-    UNFINISHED,
-    LOCKED,
+enum class RecapFilter(@StringRes val labelRes: Int) {
+    ALL(R.string.recap_hub_filter_all),
+    MONTHLY(R.string.recap_hub_filter_monthly),
+    WEEKLY(R.string.recap_hub_filter_weekly),
+    ;
+
+    fun matches(period: RecapPeriod): Boolean = when (period) {
+        is RecapPeriod.Month -> this != WEEKLY
+        is RecapPeriod.Week -> this != MONTHLY
+        else -> false
+    }
 }
 
 data class RecapHubItem(
     val period: RecapPeriod,
     val label: String,
     val minutes: Long,
-    val status: RecapStatus,
-    val missingMinutes: Long = 0,
-    val missingSongs: Int = 0,
-)
-
-data class RecapArchiveYear(
-    val year: Int,
-    val items: List<RecapHubItem>,
-)
+    val status: RecapReadState,
+    val uniqueSongs: Int,
+    val coverUrl: String? = null,
+    val secondaryCoverUrl: String? = null,
+    val highlightText: String? = null,
+) {
+    val isWrapped: Boolean get() = period.isWrapped
+    val year: Int get() = period.start.year
+}
 
 data class RecapHubUiState(
     val isLoading: Boolean = true,
     val error: Boolean = false,
-    val hasData: Boolean = false,
-    val hero: RecapHubItem? = null,
-    val today: RecapHubItem? = null,
-    val yesterday: RecapHubItem? = null,
-    val inProgress: List<RecapHubItem> = emptyList(),
-    val archive: List<RecapArchiveYear> = emptyList(),
-    val history: RecapHubItem? = null,
+    val wrappedItems: List<RecapHubItem> = emptyList(),
+    val recapItems: List<RecapHubItem> = emptyList(),
+    val filter: RecapFilter = RecapFilter.ALL,
+    val isLoadingRecaps: Boolean = false,
     val canLoadMore: Boolean = false,
     val notificationOptIn: Boolean = false,
+    val nextWrappedDate: LocalDate? = null,
+    val nextRecapDate: LocalDate? = null,
+    val artworkGeneration: Long = 0,
 )
 
-@OptIn(FlowPreview::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class RecapHubViewModel @Inject constructor(
     private val databaseDao: DatabaseDao,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(RecapHubUiState())
-    val uiState = _uiState.asStateFlow()
+    private val requests = MutableStateFlow(PageRequest())
+    private val refresh = MutableStateFlow(0)
+    private val artworkCache = MutableStateFlow(ArtworkCache())
+    private val preferences = context.dataStore.data.shareIn(viewModelScope, sharing, replay = 1)
 
-    private var lastRecords: List<RecapRecordEntity> = emptyList()
-    private var currentArchiveLimit = ARCHIVE_PAGE_SIZE
+    private val pages = combine(
+        databaseDao.eventCount().debounce(200),
+        preferences.map { it[HideVideoSongsKey] == true }.distinctUntilChanged(),
+        refresh,
+    ) { count, hideVideos, _ -> count to hideVideos }
+        .flatMapLatest { (count, hideVideos) ->
+            flow {
+                val generation = artworkCache.updateAndGet {
+                    ArtworkCache(generation = it.generation + 1, hideVideos = hideVideos)
+                }.generation
+                val now = LocalDateTime.now()
+                val locale = Locale.getDefault()
+                val firstEvent = if (count > 0) databaseDao.firstEvent().first() else null
+                val firstPlayedAt = firstEvent?.event?.timestamp
+                val candidates = firstPlayedAt?.let { start ->
+                    RecapPeriods.closedCandidates(now, locale)
+                        .filter { it.endExclusive.isAfter(start) }
+                        .sortedWith(
+                            compareByDescending<RecapPeriod> { it.endExclusive }
+                                .thenByDescending { it is RecapPeriod.Year },
+                        )
+                }.orEmpty()
+                val wrapped = candidates.filter { it.isWrapped }.mapNotNull { loadItem(it, hideVideos) }
+                val recaps = candidates.filterNot { it.isWrapped }
+                val recapCache = mutableMapOf<String, RecapHubItem?>()
+                val nextWrappedDate = RecapPeriods.currentSeason(now, locale).endExclusive.toLocalDate()
+                val nextRecapDate = RecapPeriods.currentWeek(now, locale).endExclusive.toLocalDate()
+                val canOfferNotifications = firstPlayedAt?.isAfter(now.minusDays(14)) == false
 
-    init {
-        viewModelScope.launch(Dispatchers.IO) {
-            combine(
-                databaseDao.eventCount(),
-                databaseDao.recapRecords(),
-            ) { _, records -> records }
-                .debounce(500)
-                .collect { records ->
-                    lastRecords = records
-                    load(records)
-                }
+                emitAll(requests.mapLatest { request ->
+                    val items = mutableListOf<RecapHubItem>()
+                    for (period in recaps) {
+                        if (!request.filter.matches(period)) continue
+                        if (!recapCache.containsKey(period.key)) {
+                            recapCache[period.key] = loadItem(period, hideVideos)
+                        }
+                        recapCache[period.key]?.let(items::add)
+                        if (items.size > request.limit) break
+                    }
+
+                    HubPage(
+                        request = request,
+                        wrapped = wrapped,
+                        recaps = items.take(request.limit),
+                        canLoadMore = items.size > request.limit,
+                        canOfferNotifications = canOfferNotifications,
+                        nextWrappedDate = nextWrappedDate,
+                        nextRecapDate = nextRecapDate,
+                        generation = generation,
+                    )
+                })
+            }.catch {
+                Timber.tag("RecapHubViewModel").e(it, "Could not load recaps")
+                emit(HubPage(error = true))
+            }
         }
-    }
+        .flowOn(Dispatchers.IO)
+        .onStart { emit(HubPage(isLoading = true)) }
+
+    val uiState = combine(
+        pages,
+        requests,
+        databaseDao.recapRecords(),
+        preferences,
+        artworkCache,
+    ) { page, request, records, prefs, cache ->
+        val byKey = records.associateBy { it.periodKey }
+        val artwork = if (cache.generation == page.generation) cache.items else emptyMap()
+        fun decorate(item: RecapHubItem): RecapHubItem {
+            val cover = artwork[item.period.key]
+            return item.copy(
+                status = byKey[item.period.key].readState(item.period),
+                coverUrl = cover?.coverUrl,
+                secondaryCoverUrl = cover?.secondaryCoverUrl,
+                highlightText = cover?.highlightText,
+            )
+        }
+        RecapHubUiState(
+            isLoading = page.isLoading,
+            error = page.error,
+            wrappedItems = page.wrapped.map(::decorate),
+            recapItems = page.recaps.filter { request.filter.matches(it.period) }.map(::decorate),
+            filter = request.filter,
+            isLoadingRecaps = page.request != request,
+            canLoadMore = page.canLoadMore,
+            notificationOptIn = page.canOfferNotifications &&
+                prefs[RecapNotificationsEnabledKey] != true &&
+                prefs[RecapNotificationsOfferedKey] != true,
+            nextWrappedDate = page.nextWrappedDate,
+            nextRecapDate = page.nextRecapDate,
+            artworkGeneration = page.generation,
+        )
+    }.stateIn(viewModelScope, sharing, RecapHubUiState())
 
     fun retry() {
-        viewModelScope.launch(Dispatchers.IO) {
-            load(lastRecords)
-        }
+        refresh.update { it + 1 }
     }
 
-    /** Archives are paged so opening the Hub never queries every week of every year at once. */
+    fun selectFilter(filter: RecapFilter) {
+        requests.update { if (it.filter == filter) it else PageRequest(filter) }
+    }
+
     fun loadMore() {
-        if (!_uiState.value.canLoadMore) return
-        currentArchiveLimit += ARCHIVE_PAGE_SIZE
-        viewModelScope.launch(Dispatchers.IO) {
-            load(lastRecords)
+        val state = uiState.value
+        if (!state.canLoadMore || state.isLoadingRecaps) return
+        requests.update { it.copy(limit = it.limit + PAGE_SIZE) }
+    }
+
+    suspend fun loadArtwork(period: RecapPeriod, generation: Long) {
+        val cache = artworkCache.value
+        if (cache.generation != generation || period.key in cache.items) return
+
+        try {
+            val artwork = withContext(Dispatchers.IO) {
+                val songs = async {
+                    databaseDao.mostPlayedSongsStats(
+                        fromTimeStamp = period.fromMillis - 1,
+                        toTimeStamp = period.toInclusiveMillis,
+                        limit = 2,
+                        excludeVideos = cache.hideVideos,
+                    ).first()
+                }
+                val topArtist = async {
+                    databaseDao.mostPlayedArtists(
+                        fromTimeStamp = period.fromMillis - 1,
+                        toTimeStamp = period.toInclusiveMillis,
+                        limit = 1,
+                        excludeVideos = cache.hideVideos,
+                    ).first().firstOrNull()
+                }
+                val topSongs = songs.await()
+                val song = topSongs.firstOrNull()
+                val artist = topArtist.await()
+                val covers = listOfNotNull(
+                    song?.thumbnailUrl,
+                    artist?.thumbnailUrl,
+                    topSongs.getOrNull(1)?.thumbnailUrl,
+                ).filter { it.isNotBlank() }.distinct()
+                RecapArtwork(
+                    coverUrl = covers.firstOrNull(),
+                    secondaryCoverUrl = covers.getOrNull(1).takeIf { period.isWrapped },
+                    highlightText = song?.let {
+                        listOfNotNull(it.title, it.artistName).filter(String::isNotBlank).joinToString(" · ")
+                    }?.takeIf(String::isNotBlank) ?: artist?.title,
+                )
+            }
+
+            artworkCache.update { latest ->
+                if (latest.generation != generation) latest
+                else latest.copy(items = latest.items + (period.key to artwork))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.tag("RecapHubViewModel").w(e, "Could not load recap artwork")
         }
     }
 
@@ -116,7 +267,6 @@ class RecapHubViewModel @Inject constructor(
                 it[RecapNotificationsOfferedKey] = true
             }
             RecapNotifications.schedule(context)
-            _uiState.value = _uiState.value.copy(notificationOptIn = false)
         }
     }
 
@@ -125,135 +275,59 @@ class RecapHubViewModel @Inject constructor(
             context.dataStore.edit {
                 it[RecapNotificationsOfferedKey] = true
             }
-            _uiState.value = _uiState.value.copy(notificationOptIn = false)
         }
     }
 
-    /** Names the running period ("This week · 12 - 18 oct") instead of a bare date range. */
-    private fun labelFor(period: RecapPeriod): String {
-        val prefixRes = when {
-            period.isClosed -> null
-            period is RecapPeriod.Week -> R.string.recap_this_week
-            period is RecapPeriod.Month -> R.string.recap_this_month
-            period is RecapPeriod.Season -> R.string.recap_this_season
-            period is RecapPeriod.Half -> R.string.recap_this_half
-            period is RecapPeriod.Year -> R.string.recap_this_year
-            else -> null
-        } ?: return period.label(context)
+    private suspend fun loadItem(period: RecapPeriod, hideVideos: Boolean): RecapHubItem? {
+        val stats = databaseDao.periodStats(
+            fromTimeStamp = period.fromMillis,
+            toTimeStamp = period.toExclusiveMillis,
+            excludeVideos = hideVideos,
+        ).first()
+        val minutes = stats.totalPlayTime / 60_000
+        if (!period.isEligible(minutes, stats.uniqueSongs)) return null
 
-        return "${context.getString(prefixRes)} · ${period.label(context)}"
+        return RecapHubItem(
+            period = period,
+            label = period.label(context),
+            minutes = minutes,
+            status = RecapReadState.NEW,
+            uniqueSongs = stats.uniqueSongs,
+        )
     }
 
-    private suspend fun load(records: List<RecapRecordEntity>) {
-        try {
-            val now = LocalDateTime.now()
-            val locale = Locale.getDefault()
-            val firstEvent = databaseDao.firstEvent().first()
-            val prefs = context.dataStore.data.first()
-            val hideVideos = prefs[HideVideoSongsKey] ?: false
-            val recordByKey = records.associateBy { it.periodKey }
+    private data class PageRequest(
+        val filter: RecapFilter = RecapFilter.ALL,
+        val limit: Int = PAGE_SIZE,
+    )
 
-            if (firstEvent == null) {
-                _uiState.value = RecapHubUiState(isLoading = false)
-                return
-            }
+    private data class HubPage(
+        val request: PageRequest = PageRequest(),
+        val wrapped: List<RecapHubItem> = emptyList(),
+        val recaps: List<RecapHubItem> = emptyList(),
+        val canLoadMore: Boolean = false,
+        val canOfferNotifications: Boolean = false,
+        val nextWrappedDate: LocalDate? = null,
+        val nextRecapDate: LocalDate? = null,
+        val generation: Long = 0,
+        val isLoading: Boolean = false,
+        val error: Boolean = false,
+    )
 
-            val firstEventTime = firstEvent.event.timestamp
+    private data class RecapArtwork(
+        val coverUrl: String?,
+        val secondaryCoverUrl: String?,
+        val highlightText: String?,
+    )
 
-            suspend fun itemOf(period: RecapPeriod): RecapHubItem? {
-                val record = recordByKey[period.key]
-                val stats = databaseDao
-                    .periodStats(
-                        fromTimeStamp = period.fromMillis,
-                        toTimeStamp = period.toExclusiveMillis,
-                        excludeVideos = hideVideos,
-                    )
-                    .first()
-                val minutes = stats.totalPlayTime / 1000 / 60
-                val songs = stats.uniqueSongs
-
-                if (minutes <= 0 && record == null) return null
-
-                val status = if (!period.isClosed) {
-                    RecapStatus.IN_PROGRESS
-                } else {
-                    when {
-                        record?.completedAt != null -> RecapStatus.SEEN
-                        record?.openedAt != null -> RecapStatus.UNFINISHED
-                        minutes >= period.minMinutes && songs >= period.minSongs -> RecapStatus.NEW
-                        else -> RecapStatus.LOCKED
-                    }
-                }
-
-                return RecapHubItem(
-                    period = period,
-                    label = labelFor(period),
-                    minutes = minutes,
-                    status = status,
-                    missingMinutes = period.missingMinutes(minutes),
-                    missingSongs = period.missingSongs(songs),
-                )
-            }
-
-            val today = itemOf(RecapPeriods.today(now))
-            val yesterday = itemOf(RecapPeriods.yesterday(now))
-
-            val allTime = RecapPeriods.allTime(firstEventTime, now)
-            val inProgressPeriods = buildList {
-                add(RecapPeriods.currentWeek(now, locale))
-                add(RecapPeriods.currentMonth(now))
-                add(RecapPeriods.currentSeason(now, locale))
-                add(RecapPeriods.currentHalf(now))
-                RecapPeriods.year(now.year, now)?.let { add(it) }
-                add(allTime)
-            }
-            val inProgress = inProgressPeriods.mapNotNull { itemOf(it) }
-                .filter { it.minutes > 0 }
-
-            val archiveCandidates = RecapPeriods.closedCandidates(now, locale)
-                .filter { it.endExclusive.isAfter(firstEventTime) }
-                .sortedByDescending { it.endExclusive }
-            val archiveItems = archiveCandidates
-                .take(currentArchiveLimit)
-                .mapNotNull { itemOf(it) }
-
-            val allItems = (archiveItems + inProgress + listOfNotNull(today, yesterday, itemOf(allTime)))
-                .associateBy { it.period.key }
-
-            val heroPeriod = RecapPeriods.latestClosedUnopened(records, now, locale, firstEvent)
-            val hero = heroPeriod?.let { allItems[it.key] ?: itemOf(it) }
-            val history = allItems[allTime.key]
-
-            val archive = archiveItems
-                .sortedByDescending { it.period.endExclusive }
-                .groupBy { it.period.start.year }
-                .map { (year, items) -> RecapArchiveYear(year, items) }
-                .sortedByDescending { it.year }
-
-            val notificationsEligible = !firstEventTime.isAfter(now.minusDays(14)) &&
-                prefs[RecapNotificationsEnabledKey] != true &&
-                prefs[RecapNotificationsOfferedKey] != true
-
-            _uiState.value = RecapHubUiState(
-                isLoading = false,
-                error = false,
-                hasData = true,
-                hero = hero,
-                today = today,
-                yesterday = yesterday,
-                inProgress = inProgress,
-                archive = archive,
-                history = history,
-                canLoadMore = archiveCandidates.size > currentArchiveLimit,
-                notificationOptIn = notificationsEligible,
-            )
-        } catch (e: Exception) {
-            Timber.tag("RecapHubViewModel").e(e, "Could not load recaps")
-            _uiState.value = _uiState.value.copy(isLoading = false, error = true)
-        }
-    }
+    private data class ArtworkCache(
+        val generation: Long = 0,
+        val hideVideos: Boolean = false,
+        val items: Map<String, RecapArtwork> = emptyMap(),
+    )
 
     private companion object {
-        const val ARCHIVE_PAGE_SIZE = 12
+        const val PAGE_SIZE = 12
+        val sharing = SharingStarted.WhileSubscribed(5_000)
     }
 }

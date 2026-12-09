@@ -9,6 +9,7 @@ package com.music.vivi.db
 data class PeriodStats(
     val totalPlayTime: Long,
     val uniqueSongs: Int,
+    val totalPlays: Int,
 )
 
 data class SongPlayTime(

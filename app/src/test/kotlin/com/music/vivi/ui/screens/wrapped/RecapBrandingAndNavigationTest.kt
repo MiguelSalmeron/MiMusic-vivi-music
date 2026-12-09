@@ -8,7 +8,6 @@ package com.music.vivi.ui.screens.wrapped
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -42,25 +41,36 @@ class RecapBrandingAndNavigationTest {
     @Test
     fun recapHubCategoryFiltersWorkCorrectly() {
         val now = LocalDateTime.of(2026, 11, 8, 12, 0)
-        val week = RecapPeriod.Week(LocalDate.of(2026, 11, 2), now, DayOfWeek.MONDAY)
+        val week = RecapPeriod.Week(LocalDate.of(2026, 10, 26), now, DayOfWeek.MONDAY)
         val month = RecapPeriod.Month(2026, 10, now)
-        val day = RecapPeriod.Day(LocalDate.of(2026, 11, 7), now)
+        val season = RecapPeriod.Season(2026, 3, RecapHemisphere.NORTH, now)
         val year = RecapPeriod.Year(2025, now)
+        val legacy = listOf("DAY_2026-11-07", "HALF_2026-H1", "ALL_TIME").map {
+            RecapPeriods.fromKey(it, now)!!
+        }
+        val periods = listOf(week, month, season, year) + legacy
 
-        val weekItem = RecapHubItem(week, "Semana 45", 120L, RecapStatus.SEEN)
-        val monthItem = RecapHubItem(month, "Octubre 2026", 300L, RecapStatus.SEEN)
-        val dayItem = RecapHubItem(day, "7 de Noviembre", 25L, RecapStatus.SEEN)
-        val yearItem = RecapHubItem(year, "2025", 1500L, RecapStatus.SEEN)
+        assertEquals(listOf(week, month), periods.filter(RecapFilter.ALL::matches))
+        assertEquals(listOf(week), periods.filter(RecapFilter.WEEKLY::matches))
+        assertEquals(listOf(month), periods.filter(RecapFilter.MONTHLY::matches))
+        assertEquals(listOf(season, year), periods.filter { it.isWrapped })
+        assertTrue(legacy.none { it.isEligible(Long.MAX_VALUE, Int.MAX_VALUE) })
+    }
 
-        val allItems = listOf(weekItem, monthItem, dayItem, yearItem)
+    @Test
+    fun hubEligibilityRequiresClosureAndBothThresholds() {
+        val now = LocalDateTime.of(2026, 12, 15, 12, 0)
+        val closed = RecapPeriods.closedCandidates(now).first()
+        assertFalse(closed.isEligible(closed.minMinutes - 1, closed.minSongs))
+        assertFalse(closed.isEligible(closed.minMinutes, closed.minSongs - 1))
+        assertTrue(closed.isEligible(closed.minMinutes, closed.minSongs))
 
-        val weeksOnly = allItems.filter { it.period is RecapPeriod.Week }
-        assertEquals(listOf(weekItem), weeksOnly)
-
-        val monthsOnly = allItems.filter { it.period is RecapPeriod.Month }
-        assertEquals(listOf(monthItem), monthsOnly)
-
-        val othersOnly = allItems.filter { it.period !is RecapPeriod.Week && it.period !is RecapPeriod.Month }
-        assertEquals(listOf(dayItem, yearItem), othersOnly)
+        val open = listOf(
+            RecapPeriods.currentWeek(now),
+            RecapPeriods.currentMonth(now),
+            RecapPeriods.currentSeason(now),
+            RecapPeriod.Year(now.year, now),
+        )
+        assertTrue(open.none { it.isEligible(it.minMinutes, it.minSongs) })
     }
 }

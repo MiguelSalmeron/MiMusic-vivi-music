@@ -84,6 +84,12 @@ sealed class RecapPeriod {
     abstract val endExclusive: LocalDateTime
     abstract val isClosed: Boolean
 
+    val isWrapped: Boolean get() = this is Season || this is Year
+
+    fun isEligible(minutes: Long, songs: Int): Boolean =
+        isClosed && (isWrapped || this is Month || this is Week) &&
+            minutes >= minMinutes && songs >= minSongs
+
     open val minMinutes: Long get() = DAY_MIN_MINUTES
     open val minSongs: Int get() = DAY_MIN_SONGS
     open val maxPlaylistSongs: Int get() = DAY_PLAYLIST_LIMIT
@@ -160,7 +166,6 @@ sealed class RecapPeriod {
         override fun label(context: Context): String =
             weekLabel(context.resources.configuration.locales[0] ?: Locale.getDefault())
 
-        /** Real dates, never week numbers. ASCII hyphen keeps the BBH fallback away. */
         fun weekLabel(locale: Locale): String {
             val first = startDate
             val last = endExclusive.minusDays(1).toLocalDate()
@@ -186,7 +191,6 @@ sealed class RecapPeriod {
         override val minMinutes: Long get() = MONTH_MIN_MINUTES
         override val minSongs: Int get() = MONTH_MIN_SONGS
         override val maxPlaylistSongs: Int get() = MONTH_PLAYLIST_LIMIT
-        override val supportsProfile: Boolean get() = true
 
         override val previous: RecapPeriod?
             get() {
@@ -285,9 +289,6 @@ sealed class RecapPeriod {
         val year: Int,
         val now: LocalDateTime,
     ) : RecapPeriod() {
-        val isAvailable: Boolean
-            get() = year < now.year || (year == now.year && now.monthValue >= 12)
-
         override val key: String get() = "YEAR_$year"
         override val start: LocalDateTime get() = LocalDate.of(year, 1, 1).atStartOfDay()
         override val endExclusive: LocalDateTime
@@ -351,15 +352,6 @@ fun RecapRecordEntity?.readState(period: RecapPeriod): RecapReadState {
 }
 
 object RecapPeriods {
-    fun day(date: LocalDate, now: LocalDateTime = LocalDateTime.now()): RecapPeriod.Day =
-        RecapPeriod.Day(date, now)
-
-    fun today(now: LocalDateTime = LocalDateTime.now()): RecapPeriod.Day =
-        RecapPeriod.Day(now.toLocalDate(), now)
-
-    fun yesterday(now: LocalDateTime = LocalDateTime.now()): RecapPeriod.Day =
-        RecapPeriod.Day(now.toLocalDate().minusDays(1), now)
-
     fun firstDayOfWeek(locale: Locale): DayOfWeek =
         WeekFields.of(locale).firstDayOfWeek
 
@@ -410,25 +402,6 @@ object RecapPeriods {
         )
     }
 
-    fun currentHalf(now: LocalDateTime = LocalDateTime.now()): RecapPeriod.Half =
-        RecapPeriod.Half(now.year, if (now.monthValue <= 6) 1 else 2, now)
-
-    fun previousHalf(now: LocalDateTime = LocalDateTime.now()): RecapPeriod.Half {
-        val current = currentHalf(now)
-        return if (current.half == 1) {
-            RecapPeriod.Half(current.year - 1, 2, now)
-        } else {
-            RecapPeriod.Half(current.year, 1, now)
-        }
-    }
-
-    /** Only offered from December 1st onwards. */
-    fun year(year: Int, now: LocalDateTime = LocalDateTime.now()): RecapPeriod.Year? =
-        RecapPeriod.Year(year, now).takeIf { it.isAvailable }
-
-    fun allTime(firstEvent: LocalDateTime? = null, now: LocalDateTime = LocalDateTime.now()): RecapPeriod.AllTime =
-        RecapPeriod.AllTime(firstEvent, now)
-
     fun fromKey(
         key: String,
         now: LocalDateTime = LocalDateTime.now(),
@@ -449,7 +422,9 @@ object RecapPeriods {
 
                 key.startsWith("MONTH_") -> {
                     val parts = key.removePrefix("MONTH_").split("-")
-                    RecapPeriod.Month(parts[0].toInt(), parts[1].toInt(), now)
+                    val month = parts[1].toInt()
+                    if (month !in 1..12) return null
+                    RecapPeriod.Month(parts[0].toInt(), month, now)
                 }
 
                 key.startsWith("SEASON_") -> {
@@ -457,6 +432,7 @@ object RecapPeriods {
                     val parts = body.split("-")
                     val year = parts[0].toInt()
                     val quarter = parts[1].removePrefix("Q").toInt()
+                    if (quarter !in 1..4) return null
                     val hemisphere = RecapHemisphere.entries
                         .firstOrNull { it.suffix == parts[2] } ?: RecapHemisphere.UNKNOWN
                     RecapPeriod.Season(year, quarter, hemisphere, now)
@@ -464,7 +440,9 @@ object RecapPeriods {
 
                 key.startsWith("HALF_") -> {
                     val parts = key.removePrefix("HALF_").split("-")
-                    RecapPeriod.Half(parts[0].toInt(), parts[1].removePrefix("H").toInt(), now)
+                    val half = parts[1].removePrefix("H").toInt()
+                    if (half !in 1..2) return null
+                    RecapPeriod.Half(parts[0].toInt(), half, now)
                 }
 
                 key.startsWith("YEAR_") -> RecapPeriod.Year(key.removePrefix("YEAR_").toInt(), now)
@@ -496,15 +474,8 @@ object RecapPeriods {
             season = season.previous as RecapPeriod.Season
         }
 
-        var half = previousHalf(now)
-        repeat(yearsBack * 2) {
-            add(half)
-            half = half.previous as RecapPeriod.Half
-        }
-
-        for (y in now.year downTo (now.year - yearsBack)) {
-            val candidate = RecapPeriod.Year(y, now)
-            if (candidate.isClosed) add(candidate)
+        repeat(yearsBack) { offset ->
+            add(RecapPeriod.Year(now.year - 1 - offset, now))
         }
 
         var week = lastClosedWeek(now, locale)
@@ -514,9 +485,6 @@ object RecapPeriods {
         }
     }
 
-    /**
-     * Latest closed period the user has never opened. Used by the Home card.
-     */
     fun latestClosedUnopened(
         records: List<RecapRecordEntity>,
         now: LocalDateTime = LocalDateTime.now(),
@@ -524,18 +492,15 @@ object RecapPeriods {
         firstEvent: EventWithSong? = null,
     ): RecapPeriod? {
         val firstEventTime = firstEvent?.event?.timestamp ?: return null
-        val openedKeys = records.filter { it.openedAt != null }.map { it.periodKey }.toSet()
-        val candidates = buildList {
-            addAll(listOf(previousMonth(now), previousHalf(now), previousSeason(now, locale)))
-            add(lastClosedWeek(now, locale))
-            val prevYear = RecapPeriod.Year(now.year - 1, now)
-            if (prevYear.isClosed) add(prevYear)
-        }
-
-        // Newest first: a closed week is the most frequent recap, months/halves come next.
-        val ordered = candidates.sortedByDescending { it.endExclusive }
-        return ordered.firstOrNull {
-            it.isClosed && it.key !in openedKeys && it.endExclusive.isAfter(firstEventTime)
+        val latest = listOf(
+            RecapPeriod.Year(now.year - 1, now),
+            previousSeason(now, locale),
+            previousMonth(now),
+            lastClosedWeek(now, locale),
+        ).maxBy { it.endExclusive }
+        return latest.takeIf {
+            it.isClosed && it.endExclusive.isAfter(firstEventTime) &&
+                records.firstOrNull { record -> record.periodKey == it.key }.readState(it) == RecapReadState.NEW
         }
     }
 }

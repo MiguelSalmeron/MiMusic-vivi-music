@@ -11,6 +11,7 @@ import com.music.vivi.R
 import com.music.vivi.constants.ArtistSongSortType
 import com.music.vivi.constants.HideVideoSongsKey
 import com.music.vivi.db.DatabaseDao
+import com.music.vivi.db.PeriodStats
 import com.music.vivi.db.entities.PlaylistEntity
 import com.music.vivi.db.entities.RecapRecordEntity
 import com.music.vivi.db.entities.SongWithStats
@@ -41,6 +42,7 @@ class WrappedManager(
 ) {
     private val loadMutex = Mutex()
     private var loadedMembershipRevision = -1L
+    private var loadedHideVideos: Boolean? = null
     val membershipRevision = playlistMembershipRepository.revision
 
     private val _state = MutableStateFlow(WrappedState())
@@ -52,12 +54,15 @@ class WrappedManager(
      */
     suspend fun prepare(period: RecapPeriod, force: Boolean = false) {
         loadMutex.withLock {
+            val extended = period !is RecapPeriod.Week && period !is RecapPeriod.Month
+            val revision = membershipRevision.value
+            val hideVideos = context.dataStore.get(HideVideoSongsKey, false)
             if (!force && _state.value.period?.key == period.key && _state.value.isDataReady &&
-                loadedMembershipRevision == membershipRevision.value) return
+                loadedHideVideos == hideVideos && (!extended || loadedMembershipRevision == revision)
+            ) return
             _state.value = WrappedState(period = period, isDataReady = false)
 
             withContext(Dispatchers.IO) {
-                val hideVideos = context.dataStore.get(HideVideoSongsKey, false)
                 // Legacy queries use `timestamp > from` and `timestamp <= to`.
                 val from = period.fromMillis
                 val toExclusive = period.toExclusiveMillis
@@ -68,8 +73,9 @@ class WrappedManager(
                     val songsDeferred = async {
                         databaseDao.mostPlayedSongsStats(
                             fromTimeStamp = legacyFrom,
-                            limit = 30,
+                            limit = period.maxPlaylistSongs,
                             toTimeStamp = legacyTo,
+                            excludeVideos = hideVideos,
                         ).first()
                     }
                     val artistsDeferred = async {
@@ -77,49 +83,47 @@ class WrappedManager(
                             fromTimeStamp = legacyFrom,
                             limit = 5,
                             toTimeStamp = legacyTo,
+                            excludeVideos = hideVideos,
                         ).first()
                     }
                     val albumsDeferred = async {
                         databaseDao.mostPlayedAlbums(
                             fromTimeStamp = legacyFrom,
-                            limit = 5,
+                            limit = if (extended) 5 else 1,
                             toTimeStamp = legacyTo,
+                            excludeVideos = hideVideos,
                         ).first()
                     }
-                    val uniqueSongsDeferred = async {
-                        databaseDao.getUniqueSongCountInRangeFiltered(from, toExclusive, hideVideos).first()
+                    val statsDeferred = async {
+                        databaseDao.periodStats(from, toExclusive, hideVideos).first()
                     }
                     val uniqueArtistsDeferred = async {
-                        databaseDao.getUniqueArtistCountInRange(legacyFrom, legacyTo).first()
+                        databaseDao.getUniqueArtistCountInRange(from, legacyTo, hideVideos).first()
                     }
                     val uniqueAlbumsDeferred = async {
-                        databaseDao.getUniqueAlbumCountInRange(legacyFrom, legacyTo).first()
+                        databaseDao.getUniqueAlbumCountInRange(from, legacyTo, hideVideos).first()
                     }
-                    val totalTimeDeferred = async {
-                        databaseDao.getTotalPlayTimeInRangeFiltered(from, toExclusive, hideVideos).first() ?: 0L
-                    }
-                    val dailyDeferred = async {
-                        databaseDao.dailyPlayTime(from, toExclusive).first()
-                    }
-                    val hourlyDeferred = async {
-                        databaseDao.hourlyPlayTime(from, toExclusive).first()
-                    }
+                    val dailyDeferred = if (extended) async {
+                        databaseDao.dailyPlayTimeFiltered(from, toExclusive, hideVideos).first()
+                    } else null
+                    val hourlyDeferred = if (extended && period.supportsProfile) async {
+                        databaseDao.hourlyPlayTimeFiltered(from, toExclusive, hideVideos).first()
+                    } else null
 
                     LoadedMetrics(
                         songs = songsDeferred.await(),
                         artists = artistsDeferred.await(),
                         albums = albumsDeferred.await(),
-                        uniqueSongs = uniqueSongsDeferred.await(),
+                        stats = statsDeferred.await(),
                         uniqueArtists = uniqueArtistsDeferred.await(),
                         uniqueAlbums = uniqueAlbumsDeferred.await(),
-                        totalPlayTimeMs = totalTimeDeferred.await(),
-                        daily = dailyDeferred.await(),
-                        hourly = hourlyDeferred.await(),
+                        daily = dailyDeferred?.await().orEmpty(),
+                        hourly = hourlyDeferred?.await().orEmpty(),
                     )
                 }
 
-                val topSongs = if (hideVideos) loaded.songs.filter { !it.isVideo } else loaded.songs
-                val totalMinutes = loaded.totalPlayTimeMs / 1000 / 60
+                val topSongs = loaded.songs
+                val totalMinutes = loaded.stats.totalPlayTime / 60_000
                 val record = databaseDao.recapRecord(period.key).first()
                 val hasPlaylist = record?.playlistId?.let { id ->
                     databaseDao.playlist(id).first()?.playlist != null
@@ -128,133 +132,49 @@ class WrappedManager(
                 val baseState = WrappedState(
                     period = period,
                     totalMinutes = totalMinutes,
-                    totalPlayTimeMs = loaded.totalPlayTimeMs,
+                    totalPlayTimeMs = loaded.stats.totalPlayTime,
                     topSongs = topSongs,
                     topArtists = loaded.artists,
                     top5Albums = loaded.albums,
                     topAlbum = loaded.albums.firstOrNull(),
-                    uniqueSongCount = loaded.uniqueSongs,
+                    uniqueSongCount = loaded.stats.uniqueSongs,
                     uniqueArtistCount = loaded.uniqueArtists,
                     totalAlbums = loaded.uniqueAlbums,
                     hasPlaylist = hasPlaylist,
                 )
 
                 val meetsThreshold =
-                    totalMinutes >= period.minMinutes && loaded.uniqueSongs >= period.minSongs
+                    totalMinutes >= period.minMinutes && loaded.stats.uniqueSongs >= period.minSongs
 
                 if (!meetsThreshold) {
                     _state.value = baseState.copy(
                         isDataReady = true,
                         belowThreshold = BelowThreshold(
                             missingMinutes = period.missingMinutes(totalMinutes),
-                            missingSongs = period.missingSongs(loaded.uniqueSongs),
+                            missingSongs = period.missingSongs(loaded.stats.uniqueSongs),
                         ),
                     )
                     return@withContext
                 }
 
-                val comparison = loadComparison(period, totalMinutes, hideVideos)
-                val profile = computeListenerProfile(
+                val comparison = if (extended) loadComparison(period, totalMinutes, hideVideos) else null
+                val profile = if (extended && period.supportsProfile) computeListenerProfile(
                     ListenerProfileStats(
-                        totalPlayTime = loaded.totalPlayTimeMs,
+                        totalPlayTime = loaded.stats.totalPlayTime,
                         lateNightPlayTime = loaded.hourly
                             .filter { it.hour in 0..5 }
                             .sumOf { it.playTime },
                         topAlbumTime = baseState.topAlbum?.timeListened ?: 0L,
-                        topArtistTime = (baseState.topArtists.firstOrNull()?.timeListened ?: 0).toLong(),
+                        topArtistTime = baseState.topArtists.firstOrNull()?.timeListened ?: 0L,
                         topSongTime = topSongs.firstOrNull()?.timeListened ?: 0L,
                         topSongPlays = topSongs.firstOrNull()?.songCountListened ?: 0,
-                        uniqueSongCount = loaded.uniqueSongs,
+                        uniqueSongCount = loaded.stats.uniqueSongs,
                         uniqueArtistCount = loaded.uniqueArtists,
-                        totalPlays = topSongs.sumOf { it.songCountListened },
+                        totalPlays = loaded.stats.totalPlays,
                     ),
-                )
-                val surprise = buildSurpriseFact(loaded, topSongs)
-
-                val topPlaylistStat = databaseDao.mostPlayedPlaylists(
-                    fromTimeStamp = from,
-                    toTimeStamp = toExclusive,
-                    excludeVideos = hideVideos,
-                    limit = 1,
-                ).first().firstOrNull()
-
-                val topPlaylist = topPlaylistStat?.let { stat ->
-                    val origin = databaseDao.playlistOrigin(stat.playlistKey).first()
-                    val isRemote = stat.playlistKey.startsWith("remote:")
-                    val browseId = if (isRemote) stat.playlistKey.removePrefix("remote:") else null
-                    val localId = if (!isRemote && stat.playlistKey.startsWith("local:")) {
-                        stat.playlistKey.removePrefix("local:")
-                    } else null
-                    val localPlaylist = localId?.let { databaseDao.playlist(it).first()?.playlist }
-
-                    val name = localPlaylist?.name
-                        ?: origin?.name
-                        ?: context.getString(R.string.stats_unknown_playlist)
-                    val thumbnail = origin?.thumbnailUrl
-                    val isAvailable = if (localId != null) localPlaylist != null else true
-
-                    TopPlaylist(
-                        key = stat.playlistKey,
-                        name = name,
-                        playTimeMs = stat.playTimeMs,
-                        playCount = stat.playCount,
-                        thumbnailUrl = thumbnail,
-                        isAvailable = isAvailable,
-                        localId = localId,
-                        browseId = browseId,
-                        isEstimated = false,
-                    )
-                } ?: run {
-                    val songPlayTimes = databaseDao.songPlayTimesInRange(
-                        fromTimeStamp = from,
-                        toTimeStamp = toExclusive,
-                        excludeVideos = hideVideos,
-                    ).first().associate { it.songId to it.totalPlayTime }
-
-                    if (songPlayTimes.isEmpty()) return@run null
-
-                    val allSongMaps = databaseDao.allPlaylistSongMaps().first()
-                    val songsByPlaylist = allSongMaps.groupBy { it.playlistId }
-                    val localPlaylists = databaseDao.playlistsByNameAsc().first()
-                    val remoteSnapshots = playlistMembershipRepository.getAllRemoteSnapshots()
-
-                    val localCandidates = localPlaylists.mapNotNull { p ->
-                        if (p.id == "LMR" || p.id == "DL") return@mapNotNull null
-                        val songs = songsByPlaylist[p.id]?.map { it.songId }?.toSet().orEmpty()
-                        if (songs.isEmpty()) return@mapNotNull null
-                        val key = if (p.playlist.browseId != null) "remote:${p.playlist.browseId}" else "local:${p.id}"
-                        PlaylistCandidate(
-                            key = key,
-                            localId = p.id,
-                            browseId = p.playlist.browseId,
-                            name = p.playlist.name,
-                            thumbnailUrl = p.playlist.thumbnailUrl ?: p.songThumbnails.firstOrNull { it != null },
-                            songIds = songs,
-                            isAvailable = true,
-                            isComplete = p.playlist.browseId == null || p.playlist.isLocal ||
-                                (p.playlist.remoteSongCount != null && songs.size == p.playlist.remoteSongCount),
-                        )
-                    }
-
-                    val remoteCandidates = remoteSnapshots.values
-                        .filter { it.isComplete && it.songIds.isNotEmpty() }
-                        .map { s ->
-                            PlaylistCandidate(
-                                key = s.key,
-                                localId = null,
-                                browseId = s.browseId,
-                                name = s.name,
-                                thumbnailUrl = s.thumbnailUrl,
-                                songIds = s.songIds.toSet(),
-                                isAvailable = true,
-                                accountContext = s.accountContext,
-                            )
-                        }
-
-                    val allCandidates = PlaylistEstimationCalculator.resolveCandidates(localCandidates, remoteCandidates)
-                    PlaylistEstimationCalculator.calculate(allCandidates, songPlayTimes, limit = 1,
-                        accountContext = playlistMembershipRepository.currentAccountContext()).firstOrNull()
-                }
+                ) else null
+                val surprise = if (extended) buildSurpriseFact(loaded, topSongs) else null
+                val topPlaylist = if (extended) loadTopPlaylist(from, toExclusive, hideVideos) else null
 
                 val slides = RecapSlides.build(
                     period = period,
@@ -264,7 +184,7 @@ class WrappedManager(
                         topAlbumCount = loaded.albums.size,
                         hasArtist = baseState.topArtists.firstOrNull() != null,
                         topArtistCount = loaded.artists.size,
-                        uniqueSongCount = loaded.uniqueSongs,
+                        uniqueSongCount = loaded.stats.uniqueSongs,
                         uniqueAlbumCount = loaded.uniqueAlbums,
                         uniqueArtistCount = loaded.uniqueArtists,
                         hasTopPlaylist = topPlaylist != null,
@@ -285,9 +205,101 @@ class WrappedManager(
                     surpriseFact = surprise,
                     topPlaylist = topPlaylist,
                 )
-                loadedMembershipRevision = membershipRevision.value
+                loadedHideVideos = hideVideos
+                loadedMembershipRevision = revision
                 Timber.tag("WrappedManager").d("Prepared ${period.key}: ${slides.size} slides")
             }
+        }
+    }
+
+    private suspend fun loadTopPlaylist(
+        from: Long,
+        toExclusive: Long,
+        hideVideos: Boolean,
+    ): TopPlaylist? {
+        val topPlaylistStat = databaseDao.mostPlayedPlaylists(
+            fromTimeStamp = from,
+            toTimeStamp = toExclusive,
+            excludeVideos = hideVideos,
+            limit = 1,
+        ).first().firstOrNull()
+
+        return topPlaylistStat?.let { stat ->
+            val origin = databaseDao.playlistOrigin(stat.playlistKey).first()
+            val isRemote = stat.playlistKey.startsWith("remote:")
+            val browseId = if (isRemote) stat.playlistKey.removePrefix("remote:") else null
+            val localId = if (!isRemote && stat.playlistKey.startsWith("local:")) {
+                stat.playlistKey.removePrefix("local:")
+            } else null
+            val localPlaylist = localId?.let { databaseDao.playlist(it).first()?.playlist }
+
+            val name = localPlaylist?.name
+                ?: origin?.name
+                ?: context.getString(R.string.stats_unknown_playlist)
+            val thumbnail = origin?.thumbnailUrl
+            val isAvailable = if (localId != null) localPlaylist != null else true
+
+            TopPlaylist(
+                key = stat.playlistKey,
+                name = name,
+                playTimeMs = stat.playTimeMs,
+                playCount = stat.playCount,
+                thumbnailUrl = thumbnail,
+                isAvailable = isAvailable,
+                localId = localId,
+                browseId = browseId,
+                isEstimated = false,
+            )
+        } ?: run {
+            val songPlayTimes = databaseDao.songPlayTimesInRange(
+                fromTimeStamp = from,
+                toTimeStamp = toExclusive,
+                excludeVideos = hideVideos,
+            ).first().associate { it.songId to it.totalPlayTime }
+
+            if (songPlayTimes.isEmpty()) return@run null
+
+            val allSongMaps = databaseDao.allPlaylistSongMaps().first()
+            val songsByPlaylist = allSongMaps.groupBy { it.playlistId }
+            val localPlaylists = databaseDao.playlistsByNameAsc().first()
+            val remoteSnapshots = playlistMembershipRepository.getAllRemoteSnapshots()
+
+            val localCandidates = localPlaylists.mapNotNull { p ->
+                if (p.id == "LMR" || p.id == "DL") return@mapNotNull null
+                val songs = songsByPlaylist[p.id]?.map { it.songId }?.toSet().orEmpty()
+                if (songs.isEmpty()) return@mapNotNull null
+                val key = if (p.playlist.browseId != null) "remote:${p.playlist.browseId}" else "local:${p.id}"
+                PlaylistCandidate(
+                    key = key,
+                    localId = p.id,
+                    browseId = p.playlist.browseId,
+                    name = p.playlist.name,
+                    thumbnailUrl = p.playlist.thumbnailUrl ?: p.songThumbnails.firstOrNull { it != null },
+                    songIds = songs,
+                    isAvailable = true,
+                    isComplete = p.playlist.browseId == null || p.playlist.isLocal ||
+                        (p.playlist.remoteSongCount != null && songs.size == p.playlist.remoteSongCount),
+                )
+            }
+
+            val remoteCandidates = remoteSnapshots.values
+                .filter { it.isComplete && it.songIds.isNotEmpty() }
+                .map { s ->
+                    PlaylistCandidate(
+                        key = s.key,
+                        localId = null,
+                        browseId = s.browseId,
+                        name = s.name,
+                        thumbnailUrl = s.thumbnailUrl,
+                        songIds = s.songIds.toSet(),
+                        isAvailable = true,
+                        accountContext = s.accountContext,
+                    )
+                }
+
+            val allCandidates = PlaylistEstimationCalculator.resolveCandidates(localCandidates, remoteCandidates)
+            PlaylistEstimationCalculator.calculate(allCandidates, songPlayTimes, limit = 1,
+                accountContext = playlistMembershipRepository.currentAccountContext()).firstOrNull()
         }
     }
 
@@ -297,23 +309,11 @@ class WrappedManager(
         hideVideos: Boolean,
     ): RecapComparison? {
         val previous = period.previous ?: return null
-        val previousTotal = databaseDao
-            .getTotalPlayTimeInRangeFiltered(
-                previous.fromMillis,
-                previous.toExclusiveMillis,
-                hideVideos,
-            )
-            .first() ?: 0L
-        val previousSongs = databaseDao
-            .getUniqueSongCountInRangeFiltered(
-                previous.fromMillis,
-                previous.toExclusiveMillis,
-                hideVideos,
-            )
-            .first()
-        val previousMinutes = previousTotal / 1000 / 60
+        if (!previous.isClosed) return null
+        val previousStats = databaseDao.periodStats(previous.fromMillis, previous.toExclusiveMillis, hideVideos).first()
+        val previousMinutes = previousStats.totalPlayTime / 60_000
         val meetsThreshold =
-            previousMinutes >= previous.minMinutes && previousSongs >= previous.minSongs
+            previousMinutes >= previous.minMinutes && previousStats.uniqueSongs >= previous.minSongs
 
         return buildRecapComparison(
             currentMinutes = currentMinutes,
@@ -489,10 +489,9 @@ class WrappedManager(
         val songs: List<SongWithStats>,
         val artists: List<com.music.vivi.db.entities.Artist>,
         val albums: List<com.music.vivi.db.entities.Album>,
-        val uniqueSongs: Int,
+        val stats: PeriodStats,
         val uniqueArtists: Int,
         val uniqueAlbums: Int,
-        val totalPlayTimeMs: Long,
         val daily: List<com.music.vivi.db.entities.PlayTimeByDay>,
         val hourly: List<com.music.vivi.db.entities.PlayTimeByHour>,
     )
