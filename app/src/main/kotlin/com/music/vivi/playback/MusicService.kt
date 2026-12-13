@@ -1102,6 +1102,22 @@ class MusicService :
                 }
             }
         }
+
+        // MIMUSIC Fase 1: push last_session ~every 20s while playing.
+        com.music.vivi.mimusic.MimusicSync.startSessionTicker(this) {
+            val item = player.currentMediaItem ?: return@startSessionTicker null
+            val meta = item.metadata
+            com.music.vivi.mimusic.MimusicSync.SessionSnapshot(
+                videoId = item.mediaId,
+                title = item.mediaMetadata.title?.toString().orEmpty(),
+                artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                positionMs = player.currentPosition.coerceAtLeast(0),
+                durationMs = player.duration.takeIf { it > 0 },
+                playlistKey = meta?.playlistKey,
+                isPlaying = player.isPlaying,
+            )
+        }
+        com.music.vivi.mimusic.MimusicSync.pullResume(this)
     }
 
     private inline fun <reified T> readPersistedObject(name: String): T? {
@@ -2059,6 +2075,18 @@ class MusicService :
             scope.launch(Dispatchers.IO) {
                 recoverSong(mediaItem.mediaId)
             }
+            // MIMUSIC: new track → push session immediately.
+            val meta = mediaItem.metadata
+            com.music.vivi.mimusic.MimusicSync.onSessionProgress(
+                this,
+                videoId = mediaItem.mediaId,
+                title = mediaItem.mediaMetadata.title?.toString().orEmpty(),
+                artist = mediaItem.mediaMetadata.artist?.toString().orEmpty(),
+                positionMs = player.currentPosition.coerceAtLeast(0),
+                durationMs = player.duration.takeIf { it > 0 },
+                playlistKey = meta?.playlistKey,
+                force = true,
+            )
         }
 
         lastPlaybackSpeed = -1.0f // force update song
@@ -3238,6 +3266,15 @@ class MusicService :
                 } catch (_: SQLException) {
                 }
             }
+            // MIMUSIC cloud: Room stays local; also enqueue/send to Supabase when signed in.
+            com.music.vivi.mimusic.MimusicSync.onListenCounted(
+                this@MusicService,
+                videoId = mediaItem.mediaId,
+                title = mediaItem.mediaMetadata.title?.toString().orEmpty(),
+                artist = mediaItem.mediaMetadata.artist?.toString().orEmpty(),
+                playedMs = playbackStats.totalPlayTimeMs,
+                playlistKey = playlistKey,
+            )
         }
 
         if (playbackStats.totalPlayTimeMs >= historyDurationMs) {

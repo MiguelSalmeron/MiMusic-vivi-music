@@ -17,6 +17,8 @@ jobs:
     name: Build Universal GMS Debug
     runs-on: ubuntu-latest
     if: github.actor != 'dependabot[bot]'
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -34,18 +36,20 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Generate debug.keystore
+      - name: Restore debug.keystore from secret
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
+          if [ -z "${DEBUG_KEYSTORE_BASE64}" ]; then
+            echo "::error::Secret DEBUG_KEYSTORE_BASE64 is missing or empty. Encode your fixed debug.keystore (base64 -w0 ~/.android/debug.keystore) and add it as a repository secret."
+            exit 1
+          fi
           mkdir -p ~/.android
-          keytool -genkey -v \
-            -keystore ~/.android/debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          test -s ~/.android/debug.keystore || {
+            echo "::error::DEBUG_KEYSTORE_BASE64 decoded to an empty file."
+            exit 1
+          }
 
       - name: Build Debug APK
         env:
@@ -59,3 +63,20 @@ jobs:
         with:
           name: app-universal-gms-debug
           path: app/build/outputs/apk/universalGms/debug/*.apk
+
+      - name: Publish rolling beta-latest release
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          src="$(ls app/build/outputs/apk/universalGms/debug/*.apk | head -n1)"
+          cp "$src" mimusic-beta.apk
+          # Rolling pre-release: recreate so notes/target stay current; asset name stays fixed.
+          gh release delete beta-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create beta-latest mimusic-beta.apk \
+            --prerelease \
+            --latest=false \
+            --target "${{ github.sha }}" \
+            --title "MIMUSIC beta (rolling)" \
+            --notes "Rolling universalGms debug APK from main / workflow_dispatch. Commit: ${{ github.sha }}"
