@@ -431,6 +431,10 @@
     <string name="mimusic_sync_flush_started">Sync started</string>
     <string name="mimusic_sync_resume">Seguir %1$s desde %2$s?</string>
     <string name="mimusic_sync_resume_action">Play</string>
+    <string name="mimusic_presence_live">Estás escuchando %1$s en el cel</string>
+    <string name="mimusic_presence_paused">Estabas escuchando %1$s en el cel</string>
+    <string name="mimusic_presence_listen">Escuchar aquí</string>
+    <string name="mimusic_presence_continue">Seguir aquí</string>
 
     <!-- Last.fm -->
     <string name="lastfm_integration">Last.fm Integration</string>

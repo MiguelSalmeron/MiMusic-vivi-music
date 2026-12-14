@@ -43,10 +43,14 @@ object MimusicSync {
         playlistKey: String?,
     ) {
         val c = cloud(context)
-        if (!c.signedIn()) return
+        if (!c.signedIn()) {
+            timber.log.Timber.tag("MIMUSIC").d("onListenCounted skipped: not signed in")
+            return
+        }
         val device = if (context.isTv()) "tv" else "phone"
         val now = System.currentTimeMillis()
         val (ctxType, ctxId) = playlistContext(playlistKey)
+        timber.log.Timber.tag("MIMUSIC").d("onListenCounted video=%s playedMs=%d", videoId, playedMs)
         scope.launch {
             c.enqueueOrSendEvent(
                 MimusicCloud.ListenEventDraft(
@@ -75,12 +79,21 @@ object MimusicSync {
         force: Boolean = false,
     ) {
         val c = cloud(context)
-        if (!c.signedIn()) return
+        if (!c.signedIn()) {
+            timber.log.Timber.tag("MIMUSIC").d("onSessionProgress skipped: not signed in")
+            return
+        }
         val now = System.currentTimeMillis()
         if (!force && now - lastSessionPushMs.get() < 18_000L) return
         lastSessionPushMs.set(now)
         val device = if (context.isTv()) "tv" else "phone"
         val (ctxType, ctxId) = playlistContext(playlistKey)
+        timber.log.Timber.tag("MIMUSIC").d(
+            "onSessionProgress video=%s pos=%d force=%s",
+            videoId,
+            positionMs,
+            force,
+        )
         scope.launch {
             c.pushSession(
                 MimusicCloud.PendingSession(
@@ -98,7 +111,7 @@ object MimusicSync {
         }
     }
 
-    /** Call from MusicService: push session ~every 20s while playing. Snapshot runs on Main (ExoPlayer). */
+    /** Call from MusicService: last_session ~20s + device_presence ~15s while playing. */
     fun startSessionTicker(
         context: Context,
         snapshot: () -> SessionSnapshot?,
@@ -106,39 +119,51 @@ object MimusicSync {
         tickerJob?.cancel()
         tickerJob = scope.launch {
             while (isActive) {
-                delay(20.seconds)
+                delay(15.seconds)
                 val snap = withContext(Dispatchers.Main) { snapshot() } ?: continue
-                if (!snap.isPlaying) continue
-                onSessionProgress(
+                MimusicPresence.push(
                     context = context,
                     videoId = snap.videoId,
                     title = snap.title,
                     artist = snap.artist,
                     positionMs = snap.positionMs,
                     durationMs = snap.durationMs,
+                    isPlaying = snap.isPlaying,
                     playlistKey = snap.playlistKey,
                     force = true,
                 )
+                if (snap.isPlaying) {
+                    onSessionProgress(
+                        context = context,
+                        videoId = snap.videoId,
+                        title = snap.title,
+                        artist = snap.artist,
+                        positionMs = snap.positionMs,
+                        durationMs = snap.durationMs,
+                        playlistKey = snap.playlistKey,
+                        force = true,
+                    )
+                }
             }
         }
+        MimusicPresence.pullAndStart(context)
     }
 
     fun flush(context: Context) {
         scope.launch {
             val c = cloud(context)
             c.flush()
-            _lastRemoteSession.value = c.fetchLastSession()
+            MimusicPresence.pullAndStart(context)
         }
     }
 
     fun pullResume(context: Context) {
-        scope.launch {
-            _lastRemoteSession.value = cloud(context).fetchLastSession()
-        }
+        MimusicPresence.pullAndStart(context)
     }
 
     fun clearResumePrompt() {
         _lastRemoteSession.value = null
+        MimusicPresence.dismiss()
     }
 
     data class SessionSnapshot(

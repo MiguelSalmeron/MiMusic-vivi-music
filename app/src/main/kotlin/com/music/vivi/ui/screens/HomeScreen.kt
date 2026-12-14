@@ -631,49 +631,58 @@ fun HomeScreen(
         }
     }
 
-    // MIMUSIC Resume: offer to continue last_session from another device.
-    var resumePromptShown by rememberSaveable { mutableStateOf(false) }
+    // MIMUSIC presence card (other device). Spec: mimusic-presencia-en-vivo.
+    val presenceCard by com.music.vivi.mimusic.MimusicPresence.cardFlow.collectAsStateWithLifecycle()
+    var presencePromptKey by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        if (resumePromptShown) return@LaunchedEffect
-        delay(2_500)
+        delay(1_500)
         MimusicSync.pullResume(context)
-        var session = MimusicSync.lastRemoteSession
-        var waited = 0
-        while (session == null && waited < 12_000) {
-            delay(500)
-            waited += 500
-            session = MimusicSync.lastRemoteSession
+    }
+    LaunchedEffect(presenceCard?.deviceId, presenceCard?.videoId, presenceCard?.clientUpdatedAt) {
+        val p = presenceCard ?: return@LaunchedEffect
+        val key = "${p.deviceId}|${p.videoId}|${p.clientUpdatedAt}"
+        if (key == presencePromptKey) return@LaunchedEffect
+        presencePromptKey = key
+        val live = com.music.vivi.mimusic.MimusicPresence.isLive(p)
+        val title = p.title?.ifBlank { "—" } ?: "—"
+        val message = if (live) {
+            context.getString(R.string.mimusic_presence_live, title)
+        } else {
+            context.getString(R.string.mimusic_presence_paused, title)
         }
-        session ?: return@LaunchedEffect
-        if (session.videoId.isBlank()) return@LaunchedEffect
-        resumePromptShown = true
-        val posLabel = makeTimeString(session.positionMs.toLong().coerceAtLeast(0))
+        val action = if (live) {
+            context.getString(R.string.mimusic_presence_listen)
+        } else {
+            context.getString(R.string.mimusic_presence_continue)
+        }
         val result = snackbarHostState.showSnackbar(
-            message = context.getString(R.string.mimusic_sync_resume, session.title, posLabel),
-            actionLabel = context.getString(R.string.mimusic_sync_resume_action),
-            duration = SnackbarDuration.Long,
+            message = message,
+            actionLabel = action,
+            duration = SnackbarDuration.Indefinite,
+            withDismissAction = true,
         )
-        if (result == SnackbarResult.ActionPerformed) {
-            val meta = MediaMetadata(
-                id = session.videoId,
-                title = session.title,
-                artists = listOf(
-                    MediaMetadata.Artist(
-                        id = null,
-                        name = session.artist.ifBlank { "—" },
-                    ),
-                ),
-                duration = ((session.durationMs ?: 0) / 1000).coerceAtLeast(0),
-            )
-            playerConnection.playQueue(
-                YouTubeQueue(WatchEndpoint(videoId = session.videoId), meta),
-            )
-            if (session.positionMs > 0) {
-                delay(2_000)
-                playerConnection.seekTo(session.positionMs.toLong())
+        when (result) {
+            SnackbarResult.ActionPerformed -> {
+                com.music.vivi.mimusic.MimusicPresence.listenHere(context) { videoId, t, artist, posMs, durMs ->
+                    val meta = MediaMetadata(
+                        id = videoId,
+                        title = t,
+                        artists = listOf(
+                            MediaMetadata.Artist(id = null, name = artist.ifBlank { "—" }),
+                        ),
+                        duration = (((durMs ?: 0L) / 1000L).coerceAtLeast(0L)).toInt(),
+                    )
+                    playerConnection.playQueue(YouTubeQueue(WatchEndpoint(videoId = videoId), meta))
+                    if (posMs > 0) {
+                        scope.launch {
+                            delay(1_500)
+                            playerConnection.seekTo(posMs)
+                        }
+                    }
+                }
             }
+            SnackbarResult.Dismissed -> com.music.vivi.mimusic.MimusicPresence.dismiss()
         }
-        MimusicSync.clearResumePrompt()
     }
 
     LaunchedEffect(scrollToTop?.value) {

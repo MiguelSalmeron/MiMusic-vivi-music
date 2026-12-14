@@ -1103,7 +1103,7 @@ class MusicService :
             }
         }
 
-        // MIMUSIC Fase 1: push last_session ~every 20s while playing.
+        // MIMUSIC: last_session + device_presence while playing; Realtime while service lives.
         com.music.vivi.mimusic.MimusicSync.startSessionTicker(this) {
             val item = player.currentMediaItem ?: return@startSessionTicker null
             val meta = item.metadata
@@ -1116,6 +1116,13 @@ class MusicService :
                 playlistKey = meta?.playlistKey,
                 isPlaying = player.isPlaying,
             )
+        }
+        com.music.vivi.mimusic.MimusicPresence.setPauseHandler {
+            scope.launch(Dispatchers.Main) {
+                if (player.isPlaying || player.playWhenReady) {
+                    player.pause()
+                }
+            }
         }
         com.music.vivi.mimusic.MimusicSync.pullResume(this)
     }
@@ -2075,7 +2082,7 @@ class MusicService :
             scope.launch(Dispatchers.IO) {
                 recoverSong(mediaItem.mediaId)
             }
-            // MIMUSIC: new track → push session immediately.
+            // MIMUSIC: new track → push session + presence immediately.
             val meta = mediaItem.metadata
             com.music.vivi.mimusic.MimusicSync.onSessionProgress(
                 this,
@@ -2084,6 +2091,18 @@ class MusicService :
                 artist = mediaItem.mediaMetadata.artist?.toString().orEmpty(),
                 positionMs = player.currentPosition.coerceAtLeast(0),
                 durationMs = player.duration.takeIf { it > 0 },
+                playlistKey = meta?.playlistKey,
+                force = true,
+            )
+            com.music.vivi.mimusic.MimusicPresence.markLocalPlay()
+            com.music.vivi.mimusic.MimusicPresence.push(
+                this,
+                videoId = mediaItem.mediaId,
+                title = mediaItem.mediaMetadata.title?.toString().orEmpty(),
+                artist = mediaItem.mediaMetadata.artist?.toString().orEmpty(),
+                positionMs = player.currentPosition.coerceAtLeast(0),
+                durationMs = player.duration.takeIf { it > 0 },
+                isPlaying = player.isPlaying || player.playWhenReady,
                 playlistKey = meta?.playlistKey,
                 force = true,
             )
@@ -2299,6 +2318,21 @@ class MusicService :
 
         if (playWhenReady) {
             setupLoudnessEnhancer()
+            com.music.vivi.mimusic.MimusicPresence.markLocalPlay()
+        }
+        val item = player.currentMediaItem
+        if (item != null) {
+            com.music.vivi.mimusic.MimusicPresence.push(
+                this,
+                videoId = item.mediaId,
+                title = item.mediaMetadata.title?.toString().orEmpty(),
+                artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                positionMs = player.currentPosition.coerceAtLeast(0),
+                durationMs = player.duration.takeIf { it > 0 },
+                isPlaying = playWhenReady && player.playbackState != Player.STATE_ENDED,
+                playlistKey = item.metadata?.playlistKey,
+                force = true,
+            )
         }
     }
 
@@ -3637,6 +3671,20 @@ class MusicService :
             silenceSkipJob?.cancel()
             playerSilenceProcessors[player]?.resetTracking()
             scheduleCrossfade()
+            val item = player.currentMediaItem
+            if (item != null) {
+                com.music.vivi.mimusic.MimusicPresence.push(
+                    this,
+                    videoId = item.mediaId,
+                    title = item.mediaMetadata.title?.toString().orEmpty(),
+                    artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                    positionMs = player.currentPosition.coerceAtLeast(0),
+                    durationMs = player.duration.takeIf { it > 0 },
+                    isPlaying = player.isPlaying || player.playWhenReady,
+                    playlistKey = item.metadata?.playlistKey,
+                    force = true,
+                )
+            }
         }
     }
 
