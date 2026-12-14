@@ -1,6 +1,7 @@
 package com.music.vivi.mimusic
 
 import android.content.Context
+import android.net.Uri
 import android.util.Base64
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -327,6 +328,48 @@ class MimusicCloud(private val context: Context) {
         private const val KEY_TOKENS = "tokens"
 
         fun newEventId(): String = UUID.randomUUID().toString()
+
+        /**
+         * Accept a raw JWT or a full redirect URL / fragment containing `id_token=…`.
+         */
+        fun extractIdToken(input: String): String {
+            val trimmed = input.trim()
+            if (trimmed.isEmpty()) return trimmed
+            val hash = trimmed.substringAfter('#', missingDelimiterValue = "")
+            val query = when {
+                hash.isNotEmpty() -> hash
+                trimmed.contains("id_token=") -> trimmed.substringAfter('?', missingDelimiterValue = trimmed)
+                else -> return trimmed
+            }
+            for (part in query.split('&')) {
+                val key = part.substringBefore('=')
+                if (key == "id_token") {
+                    return java.net.URLDecoder.decode(part.substringAfter('='), Charsets.UTF_8.name())
+                }
+            }
+            return trimmed
+        }
+
+        /**
+         * Google OIDC implicit flow for beta paste-login (audience = Web client ID).
+         * Redirect URI is Supabase Auth callback (must be allowed on the Google Web client).
+         */
+        fun googleIdTokenAuthUrl(supabaseUrl: String, googleClientId: String): String? {
+            val base = supabaseUrl.trim().trimEnd('/')
+            val client = googleClientId.trim()
+            if (base.isEmpty() || client.isEmpty()) return null
+            val redirect = "$base/auth/v1/callback"
+            val nonce = UUID.randomUUID().toString()
+            return Uri.parse("https://accounts.google.com/o/oauth2/v2/auth").buildUpon()
+                .appendQueryParameter("client_id", client)
+                .appendQueryParameter("redirect_uri", redirect)
+                .appendQueryParameter("response_type", "id_token")
+                .appendQueryParameter("scope", "openid email profile")
+                .appendQueryParameter("nonce", nonce)
+                .appendQueryParameter("prompt", "select_account")
+                .build()
+                .toString()
+        }
 
         fun jwtSub(access: String): String? {
             val payload = access.split('.').getOrNull(1) ?: return null

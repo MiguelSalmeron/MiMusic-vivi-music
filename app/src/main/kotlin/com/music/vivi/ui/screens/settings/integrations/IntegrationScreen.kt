@@ -58,7 +58,15 @@ fun IntegrationScreen(
                         navController.navigate("settings/integrations/lastfm")
                     },
                     isExpressive = true
-                )
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.sync),
+                    title = { Text(stringResource(R.string.mimusic_sync)) },
+                    onClick = {
+                        navController.navigate("settings/integrations/mimusic")
+                    },
+                    isExpressive = true
+                ),
             )
         )
     }

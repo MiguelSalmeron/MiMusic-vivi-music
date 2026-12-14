@@ -60,7 +60,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.material3.Text
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -127,12 +129,16 @@ import com.music.vivi.extensions.toMediaItem
 import com.music.vivi.LocalDatabase
 import com.music.vivi.LocalPlayerAwareWindowInsets
 import com.music.vivi.LocalPlayerConnection
+import com.music.vivi.mimusic.MimusicSync
+import com.music.vivi.models.MediaMetadata
 import com.music.vivi.models.toMediaMetadata
 import com.music.vivi.playback.queues.ListQueue
 import com.music.vivi.playback.queues.LocalAlbumRadio
 import com.music.vivi.playback.queues.YouTubeAlbumRadio
 import com.music.vivi.playback.queues.YouTubeQueue
 import com.music.vivi.R
+import com.music.vivi.utils.makeTimeString
+import kotlinx.coroutines.delay
 import com.music.vivi.ui.component.AlbumGridItem
 import com.music.vivi.ui.component.ArtistGridItem
 import com.music.vivi.ui.component.ChipsRow
@@ -558,6 +564,7 @@ fun HomeScreen(
     snackbarHostState: SnackbarHostState,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
     val menuState = LocalMenuState.current
     val bottomSheetPageState = LocalBottomSheetPageState.current
     val database = LocalDatabase.current
@@ -622,6 +629,51 @@ fun HomeScreen(
         if (isRefreshing) {
             randomSeed = System.currentTimeMillis()
         }
+    }
+
+    // MIMUSIC Resume: offer to continue last_session from another device.
+    var resumePromptShown by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (resumePromptShown) return@LaunchedEffect
+        delay(2_500)
+        MimusicSync.pullResume(context)
+        var session = MimusicSync.lastRemoteSession
+        var waited = 0
+        while (session == null && waited < 12_000) {
+            delay(500)
+            waited += 500
+            session = MimusicSync.lastRemoteSession
+        }
+        session ?: return@LaunchedEffect
+        if (session.videoId.isBlank()) return@LaunchedEffect
+        resumePromptShown = true
+        val posLabel = makeTimeString(session.positionMs.toLong().coerceAtLeast(0))
+        val result = snackbarHostState.showSnackbar(
+            message = context.getString(R.string.mimusic_sync_resume, session.title, posLabel),
+            actionLabel = context.getString(R.string.mimusic_sync_resume_action),
+            duration = SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            val meta = MediaMetadata(
+                id = session.videoId,
+                title = session.title,
+                artists = listOf(
+                    MediaMetadata.Artist(
+                        id = null,
+                        name = session.artist.ifBlank { "—" },
+                    ),
+                ),
+                duration = ((session.durationMs ?: 0) / 1000).coerceAtLeast(0),
+            )
+            playerConnection.playQueue(
+                YouTubeQueue(WatchEndpoint(videoId = session.videoId), meta),
+            )
+            if (session.positionMs > 0) {
+                delay(2_000)
+                playerConnection.seekTo(session.positionMs.toLong())
+            }
+        }
+        MimusicSync.clearResumePrompt()
     }
 
     LaunchedEffect(scrollToTop?.value) {

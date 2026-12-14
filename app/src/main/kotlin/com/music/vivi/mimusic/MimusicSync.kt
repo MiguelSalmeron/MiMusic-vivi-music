@@ -7,6 +7,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -20,8 +23,10 @@ object MimusicSync {
     private val cloudRef = AtomicReference<MimusicCloud?>(null)
     private val lastSessionPushMs = AtomicLong(0)
     private var tickerJob: Job? = null
-    @Volatile var lastRemoteSession: MimusicCloud.LastSession? = null
-        private set
+    private val _lastRemoteSession = MutableStateFlow<MimusicCloud.LastSession?>(null)
+    val lastRemoteSessionFlow: StateFlow<MimusicCloud.LastSession?> = _lastRemoteSession.asStateFlow()
+    val lastRemoteSession: MimusicCloud.LastSession?
+        get() = _lastRemoteSession.value
 
     fun cloud(context: Context): MimusicCloud {
         cloudRef.get()?.let { return it }
@@ -122,14 +127,18 @@ object MimusicSync {
         scope.launch {
             val c = cloud(context)
             c.flush()
-            lastRemoteSession = c.fetchLastSession()
+            _lastRemoteSession.value = c.fetchLastSession()
         }
     }
 
     fun pullResume(context: Context) {
         scope.launch {
-            lastRemoteSession = cloud(context).fetchLastSession()
+            _lastRemoteSession.value = cloud(context).fetchLastSession()
         }
+    }
+
+    fun clearResumePrompt() {
+        _lastRemoteSession.value = null
     }
 
     data class SessionSnapshot(
