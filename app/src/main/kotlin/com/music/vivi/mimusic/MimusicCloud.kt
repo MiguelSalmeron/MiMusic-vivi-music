@@ -178,39 +178,43 @@ class MimusicCloud(private val context: Context) {
         }
     }
 
-    suspend fun enqueueOrSendEvent(draft: ListenEventDraft) = mutex.withLock {
-        val cfg = config()
-        val tok = tokens()
-        if (cfg == null || tok == null) {
-            queueEvent(draft)
-            return
-        }
-        runCatching { insertEvent(cfg, tok.accessToken, draft) }
-            .onFailure {
-                Timber.w(it, "MIMUSIC event push failed")
+    suspend fun enqueueOrSendEvent(draft: ListenEventDraft): Unit {
+        mutex.withLock {
+            val cfg = config()
+            val tok = tokens()
+            if (cfg == null || tok == null) {
                 queueEvent(draft)
+                return
             }
-    }
-
-    suspend fun flush() = mutex.withLock {
-        val cfg = config() ?: return
-        val tok = tokens() ?: return
-        val box = readOutbox()
-        box.session?.let { s ->
-            runCatching { rpcUpsert(cfg, tok.accessToken, s) }
-                .onSuccess { writeOutbox(box.copy(session = null)) }
-                .onFailure { Timber.w(it, "flush session") }
-        }
-        val kept = mutableListOf<ListenEventDraft>()
-        for (ev in readOutbox().events) {
-            runCatching { insertEvent(cfg, tok.accessToken, ev) }
+            runCatching { insertEvent(cfg, tok.accessToken, draft) }
                 .onFailure {
-                    Timber.w(it, "flush event")
-                    kept += ev
+                    Timber.w(it, "MIMUSIC event push failed")
+                    queueEvent(draft)
                 }
         }
-        writeOutbox(readOutbox().copy(events = kept, session = readOutbox().session))
-        runCatching { deleteOld(cfg, tok.accessToken) }
+    }
+
+    suspend fun flush(): Unit {
+        mutex.withLock {
+            val cfg = config() ?: return
+            val tok = tokens() ?: return
+            val box = readOutbox()
+            box.session?.let { s ->
+                runCatching { rpcUpsert(cfg, tok.accessToken, s) }
+                    .onSuccess { writeOutbox(box.copy(session = null)) }
+                    .onFailure { Timber.w(it, "flush session") }
+            }
+            val kept = mutableListOf<ListenEventDraft>()
+            for (ev in readOutbox().events) {
+                runCatching { insertEvent(cfg, tok.accessToken, ev) }
+                    .onFailure {
+                        Timber.w(it, "flush event")
+                        kept += ev
+                    }
+            }
+            writeOutbox(readOutbox().copy(events = kept, session = readOutbox().session))
+            runCatching { deleteOld(cfg, tok.accessToken) }
+        }
     }
 
     suspend fun fetchLastSession(): LastSession? = withContext(Dispatchers.IO) {
