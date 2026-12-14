@@ -34,14 +34,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.music.vivi.db.entities.SongWithStats
 import com.music.vivi.ui.screens.wrapped.RecapPeriod
+import com.music.vivi.ui.screens.wrapped.RecapSong
 import java.util.Locale
 
 @Composable
 fun RecapCoverPreview(
     period: RecapPeriod?,
-    topSongs: List<SongWithStats>,
+    topSongs: List<RecapSong>,
     modifier: Modifier = Modifier,
     size: Dp = 220.dp,
 ) {

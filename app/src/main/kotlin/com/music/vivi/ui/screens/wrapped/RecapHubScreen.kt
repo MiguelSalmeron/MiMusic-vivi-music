@@ -575,7 +575,7 @@ private fun ReadBadge(status: RecapReadState, onPoster: Boolean = false) {
 
 private fun RecapPeriod.badgeRes(): Int = when (this) {
     is RecapPeriod.Year -> R.string.recap_hub_year
-    is RecapPeriod.Season -> R.string.recap_hub_season
+    is RecapPeriod.Season, is RecapPeriod.Half -> R.string.recap_hub_season
     is RecapPeriod.Month -> R.string.recap_hub_month
     else -> R.string.recap_hub_week
 }

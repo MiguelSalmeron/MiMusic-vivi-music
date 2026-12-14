@@ -1,7 +1,9 @@
 package com.music.vivi.mimusic
 
 import android.content.Context
+import com.music.vivi.di.WidgetEntryPoint
 import com.music.vivi.utils.isTv
+import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -10,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -17,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
-/** Process-wide MIMUSIC cloud sync (Fase 1). */
+/** Process-wide MIMUSIC cloud sync (Fase 1 + recaps upload). */
 object MimusicSync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cloudRef = AtomicReference<MimusicCloud?>(null)
@@ -41,6 +44,7 @@ object MimusicSync {
         artist: String,
         playedMs: Long,
         playlistKey: String?,
+        listenedAtMs: Long = System.currentTimeMillis(),
     ) {
         val c = cloud(context)
         if (!c.signedIn()) {
@@ -48,10 +52,10 @@ object MimusicSync {
             return
         }
         val device = if (context.isTv()) "tv" else "phone"
-        val now = System.currentTimeMillis()
         val (ctxType, ctxId) = playlistContext(playlistKey)
         timber.log.Timber.tag("MIMUSIC").d("onListenCounted video=%s playedMs=%d", videoId, playedMs)
         scope.launch {
+            val meta = resolveListenMeta(context, videoId, playlistKey)
             c.enqueueOrSendEvent(
                 MimusicCloud.ListenEventDraft(
                     id = MimusicCloud.newEventId(),
@@ -59,10 +63,17 @@ object MimusicSync {
                     title = title,
                     artist = artist,
                     playedMs = playedMs.toInt().coerceAtLeast(0),
-                    listenedAtMs = now,
+                    listenedAtMs = listenedAtMs,
                     contextType = ctxType,
                     contextId = ctxId,
                     deviceLabel = device,
+                    deviceId = c.deviceId(),
+                    artistId = meta.artistId,
+                    albumId = meta.albumId,
+                    albumTitle = meta.albumTitle,
+                    thumbnailUrl = meta.thumbnailUrl,
+                    contextName = meta.contextName,
+                    isVideo = meta.isVideo,
                 ),
             )
         }
@@ -175,6 +186,42 @@ object MimusicSync {
         val playlistKey: String?,
         val isPlaying: Boolean,
     )
+
+    data class ListenMeta(
+        val artistId: String? = null,
+        val albumId: String? = null,
+        val albumTitle: String? = null,
+        val thumbnailUrl: String? = null,
+        val contextName: String? = null,
+        val isVideo: Boolean = false,
+    )
+
+    internal suspend fun resolveListenMeta(
+        context: Context,
+        videoId: String,
+        playlistKey: String?,
+    ): ListenMeta = runCatching {
+        val db = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            WidgetEntryPoint::class.java,
+        ).database()
+        val song = db.song(videoId).first()?.song
+        val artistId = db.songArtistMap(videoId).minByOrNull { it.position }?.artistId
+        val contextName = playlistKey?.let { key ->
+            db.playlistOrigin(key).first()?.name
+        }
+        ListenMeta(
+            artistId = artistId,
+            albumId = song?.albumId,
+            albumTitle = song?.albumName,
+            thumbnailUrl = song?.thumbnailUrl,
+            contextName = contextName,
+            isVideo = song?.isVideo == true,
+        )
+    }.getOrElse {
+        timber.log.Timber.tag("MIMUSIC").w(it, "resolveListenMeta failed video=%s", videoId)
+        ListenMeta()
+    }
 
     private fun playlistContext(playlistKey: String?): Pair<String?, String?> {
         val ctxType = when {

@@ -332,6 +332,19 @@ private fun WrappedScreenContent(
                 modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp),
             )
 
+            if (ready && (state.needsBackfill || state.localOnly)) {
+                Text(
+                    text = stringResource(
+                        if (state.needsBackfill) R.string.mimusic_needs_backfill_banner
+                        else R.string.mimusic_local_only_banner,
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.7f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+
             val belowThreshold = state.belowThreshold
             when {
                 openYear != null -> StoryUnavailable(

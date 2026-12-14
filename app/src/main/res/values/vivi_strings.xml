@@ -1318,4 +1318,11 @@
     <string name="stats_profile_best_day_value">%1$s · %2$d min</string>
     <string name="stats_profile_footprint_label">Footprint</string>
     <string name="stats_profile_footprint_value">%1$d songs · %2$d artists</string>
+    <string name="mimusic_cloud_recaps">Cloud recaps</string>
+    <string name="mimusic_cloud_recaps_desc">Use Supabase listen_events for recaps when available</string>
+    <string name="mimusic_backfill_history">Upload old history</string>
+    <string name="mimusic_backfill_progress">Uploaded %1$d…</string>
+    <string name="mimusic_backfill_done">Old history upload finished</string>
+    <string name="mimusic_local_only_banner">This device only</string>
+    <string name="mimusic_needs_backfill_banner">Upload your old history</string>
 </resources>

@@ -3272,6 +3272,9 @@ class MusicService :
             val playlistKey = meta?.playlistKey
             val playlistName = meta?.playlistName
             val playlistThumb = meta?.playlistThumbnailUrl
+            // One wall-clock instant for Room event + cloud listened_at (same natural key).
+            val ts = LocalDateTime.now()
+            val listenedAtMs = com.music.vivi.mimusic.MimusicTime.roomWallClockToUtcMillis(ts)
 
             database.query {
                 incrementTotalPlayTime(mediaItem.mediaId, playbackStats.totalPlayTimeMs)
@@ -3284,7 +3287,7 @@ class MusicService :
                             browseId = if (playlistKey.startsWith("remote:")) playlistKey.removePrefix("remote:") else null,
                             name = fallbackName,
                             thumbnailUrl = playlistThumb,
-                            lastSeenAt = LocalDateTime.now(),
+                            lastSeenAt = ts,
                         )
                     )
                 }
@@ -3292,7 +3295,7 @@ class MusicService :
                     insert(
                         Event(
                             songId = mediaItem.mediaId,
-                            timestamp = LocalDateTime.now(),
+                            timestamp = ts,
                             playTime = playbackStats.totalPlayTimeMs,
                             playlistKey = playlistKey,
                         ),
@@ -3308,6 +3311,7 @@ class MusicService :
                 artist = mediaItem.mediaMetadata.artist?.toString().orEmpty(),
                 playedMs = playbackStats.totalPlayTimeMs,
                 playlistKey = playlistKey,
+                listenedAtMs = listenedAtMs,
             )
         }
 

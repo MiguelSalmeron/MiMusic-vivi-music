@@ -84,10 +84,10 @@ sealed class RecapPeriod {
     abstract val endExclusive: LocalDateTime
     abstract val isClosed: Boolean
 
-    val isWrapped: Boolean get() = this is Season || this is Year
+    val isWrapped: Boolean get() = this is Half || this is Year
 
     fun isEligible(minutes: Long, songs: Int): Boolean =
-        isClosed && (isWrapped || this is Month || this is Week) &&
+        isClosed && (this is Week || this is Month || this is Half || this is Year) &&
             minutes >= minMinutes && songs >= minSongs
 
     open val minMinutes: Long get() = DAY_MIN_MINUTES
@@ -402,6 +402,21 @@ object RecapPeriods {
         )
     }
 
+    fun halfOf(year: Int, half: Int, now: LocalDateTime = LocalDateTime.now()): RecapPeriod.Half =
+        RecapPeriod.Half(year, half, now)
+
+    fun currentHalf(now: LocalDateTime = LocalDateTime.now()): RecapPeriod.Half =
+        RecapPeriod.Half(now.year, if (now.monthValue <= 6) 1 else 2, now)
+
+    fun previousHalf(now: LocalDateTime = LocalDateTime.now()): RecapPeriod.Half {
+        val current = currentHalf(now)
+        return RecapPeriod.Half(
+            if (current.half == 1) current.year - 1 else current.year,
+            if (current.half == 1) 2 else 1,
+            now,
+        )
+    }
+
     fun fromKey(
         key: String,
         now: LocalDateTime = LocalDateTime.now(),
@@ -468,10 +483,10 @@ object RecapPeriods {
             month = month.previous as RecapPeriod.Month
         }
 
-        var season = previousSeason(now, locale)
-        repeat(yearsBack * 4) {
-            add(season)
-            season = season.previous as RecapPeriod.Season
+        var half = previousHalf(now)
+        repeat(yearsBack * 2) {
+            add(half)
+            half = half.previous as RecapPeriod.Half
         }
 
         repeat(yearsBack) { offset ->
@@ -494,7 +509,7 @@ object RecapPeriods {
         val firstEventTime = firstEvent?.event?.timestamp ?: return null
         val latest = listOf(
             RecapPeriod.Year(now.year - 1, now),
-            previousSeason(now, locale),
+            previousHalf(now),
             previousMonth(now),
             lastClosedWeek(now, locale),
         ).maxBy { it.endExclusive }

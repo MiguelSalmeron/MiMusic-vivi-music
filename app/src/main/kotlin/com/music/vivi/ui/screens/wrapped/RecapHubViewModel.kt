@@ -94,6 +94,7 @@ data class RecapHubUiState(
 @HiltViewModel
 class RecapHubViewModel @Inject constructor(
     private val databaseDao: DatabaseDao,
+    private val recapSelector: SelectingRecapDataSource,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
@@ -127,7 +128,7 @@ class RecapHubViewModel @Inject constructor(
                 val wrapped = candidates.filter { it.isWrapped }.mapNotNull { loadItem(it, hideVideos) }
                 val recaps = candidates.filterNot { it.isWrapped }
                 val recapCache = mutableMapOf<String, RecapHubItem?>()
-                val nextWrappedDate = RecapPeriods.currentSeason(now, locale).endExclusive.toLocalDate()
+                val nextWrappedDate = RecapPeriods.currentHalf(now).endExclusive.toLocalDate()
                 val nextRecapDate = RecapPeriods.currentWeek(now, locale).endExclusive.toLocalDate()
                 val canOfferNotifications = firstPlayedAt?.isAfter(now.minusDays(14)) == false
 
@@ -279,12 +280,9 @@ class RecapHubViewModel @Inject constructor(
     }
 
     private suspend fun loadItem(period: RecapPeriod, hideVideos: Boolean): RecapHubItem? {
-        val stats = databaseDao.periodStats(
-            fromTimeStamp = period.fromMillis,
-            toTimeStamp = period.toExclusiveMillis,
-            excludeVideos = hideVideos,
-        ).first()
-        val minutes = stats.totalPlayTime / 60_000
+        // Cached per session; falls back to Room after 5 s so the Hub never waits on the network.
+        val stats = recapSelector.select(period, hideVideos, detailed = false, useCache = true).summary
+        val minutes = stats.totalPlayTimeMs / 60_000
         if (!period.isEligible(minutes, stats.uniqueSongs)) return null
 
         return RecapHubItem(

@@ -5,9 +5,6 @@
 
 package com.music.vivi.ui.screens.wrapped
 
-import com.music.vivi.db.entities.Album
-import com.music.vivi.db.entities.Artist
-import com.music.vivi.db.entities.SongWithStats
 
 data class BelowThreshold(
     val missingMinutes: Long,
@@ -38,10 +35,10 @@ data class WrappedState(
     val period: RecapPeriod? = null,
     val totalMinutes: Long = 0,
     val totalPlayTimeMs: Long = 0,
-    val topSongs: List<SongWithStats> = emptyList(),
-    val topArtists: List<Artist> = emptyList(),
-    val top5Albums: List<Album> = emptyList(),
-    val topAlbum: Album? = null,
+    val topSongs: List<RecapSong> = emptyList(),
+    val topArtists: List<RecapArtist> = emptyList(),
+    val top5Albums: List<RecapAlbum> = emptyList(),
+    val topAlbum: RecapAlbum? = null,
     val uniqueSongCount: Int = 0,
     val uniqueArtistCount: Int = 0,
     val totalAlbums: Int = 0,
@@ -55,4 +52,6 @@ data class WrappedState(
     val hasPlaylist: Boolean = false,
     val playlistCreationState: PlaylistCreationState = PlaylistCreationState.Idle,
     val belowThreshold: BelowThreshold? = null,
+    val localOnly: Boolean = false,
+    val needsBackfill: Boolean = false,
 )

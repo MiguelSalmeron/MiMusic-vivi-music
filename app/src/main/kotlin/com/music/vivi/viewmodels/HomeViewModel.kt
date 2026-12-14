@@ -55,6 +55,7 @@ import com.music.vivi.repositories.toSection
 import com.music.vivi.repositories.toSectionDtos
 import com.music.vivi.repositories.toYTItem
 import com.music.vivi.ui.screens.wrapped.RecapPeriods
+import com.music.vivi.ui.screens.wrapped.SelectingRecapDataSource
 import com.music.vivi.utils.SyncUtils
 import com.music.vivi.utils.dataStore
 import com.music.vivi.utils.get
@@ -79,7 +80,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.flow
+import timber.log.Timber
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.ensureActive
@@ -118,6 +120,7 @@ class HomeViewModel @Inject constructor(
     val database: MusicDatabase,
     val syncUtils: SyncUtils,
     val homeSnapshotRepository: HomeSnapshotRepository,
+    private val recapSelector: SelectingRecapDataSource,
 ) : ViewModel() {
     val isRefreshing = MutableStateFlow(false)
     val isLoading = MutableStateFlow(false)
@@ -316,17 +319,24 @@ class HomeViewModel @Inject constructor(
             .flatMapLatest { candidate ->
                 if (candidate == null) return@flatMapLatest flowOf(null)
                 val (period, hideVideos) = candidate
-                database.periodStats(
-                    fromTimeStamp = period.fromMillis,
-                    toTimeStamp = period.toExclusiveMillis,
-                    excludeVideos = hideVideos,
-                ).map { stats ->
-                    if (period.isEligible(stats.totalPlayTime / 60_000L, stats.uniqueSongs)) {
-                        WrappedCardState(period.key, period.label(context), period.isWrapped)
-                    } else {
+                flow<WrappedCardState?> {
+                    emit(null)
+                    // Bounded by the selector (5 s cloud timeout, then Room), and never blocks Home:
+                    // the card simply appears once the answer arrives.
+                    val stats = try {
+                        recapSelector.select(period, hideVideos, detailed = false, useCache = true).summary
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.tag("HomeViewModel").w(e, "Wrapped card eligibility failed")
                         null
                     }
-                }.onStart { emit(null) }
+                    emit(
+                        stats?.takeIf { period.isEligible(it.totalPlayTimeMs / 60_000L, it.uniqueSongs) }?.let {
+                            WrappedCardState(period.key, period.label(context), period.isWrapped)
+                        },
+                    )
+                }
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), null)
 
     fun togglePin(item: YTItem) {

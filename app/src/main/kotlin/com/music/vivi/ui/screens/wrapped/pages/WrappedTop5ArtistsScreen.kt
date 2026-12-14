@@ -9,10 +9,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.music.vivi.R
-import com.music.vivi.db.entities.Artist
+import com.music.vivi.ui.screens.wrapped.RecapArtist
 
 @Composable
-fun WrappedTop5ArtistsScreen(topArtists: List<Artist>, isVisible: Boolean) {
+fun WrappedTop5ArtistsScreen(topArtists: List<RecapArtist>, isVisible: Boolean) {
     StoryRankingPage(
         heading = stringResource(R.string.wrapped_top_5_artists_title),
         items = topArtists.take(5).map { artist ->

@@ -24,15 +24,18 @@ import androidx.compose.material3.IconButton as M3IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -44,10 +47,13 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.music.vivi.LocalPlayerAwareWindowInsets
 import com.music.vivi.R
+import com.music.vivi.constants.CloudRecapsKey
 import com.music.vivi.mimusic.MimusicCloud
+import com.music.vivi.mimusic.MimusicListenBackfill
 import com.music.vivi.mimusic.MimusicSync
 import com.music.vivi.ui.component.IconButton
 import com.music.vivi.ui.utils.backToMain
+import com.music.vivi.utils.rememberPreference
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,6 +78,8 @@ fun MimusicSyncSettings(
     var userLabel by remember {
         mutableStateOf(cloud.tokens()?.userId.orEmpty())
     }
+    val (cloudRecaps, onCloudRecapsChange) = rememberPreference(CloudRecapsKey, false)
+    val backfill by MimusicListenBackfill.progress.collectAsState()
 
     fun refreshSessionState() {
         signedIn = cloud.signedIn()
@@ -222,6 +230,66 @@ fun MimusicSyncSettings(
                 ) {
                     Text(stringResource(R.string.mimusic_sync_flush))
                 }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = stringResource(R.string.mimusic_cloud_recaps),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = stringResource(R.string.mimusic_cloud_recaps_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = cloudRecaps,
+                onCheckedChange = onCloudRecapsChange,
+            )
+        }
+
+        if (signedIn) {
+            OutlinedButton(
+                onClick = {
+                    if (backfill.running) {
+                        MimusicListenBackfill.stop()
+                    } else {
+                        MimusicListenBackfill.start(context)
+                    }
+                },
+                enabled = cloudRecaps,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (backfill.running) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
+                }
+                Text(
+                    if (backfill.running) {
+                        stringResource(R.string.mimusic_backfill_progress, backfill.uploadedInRun)
+                    } else {
+                        stringResource(R.string.mimusic_backfill_history)
+                    },
+                )
+            }
+            when {
+                backfill.done -> Text(
+                    text = stringResource(R.string.mimusic_backfill_done),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                backfill.message != null && !backfill.running -> Text(
+                    text = backfill.message.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
 

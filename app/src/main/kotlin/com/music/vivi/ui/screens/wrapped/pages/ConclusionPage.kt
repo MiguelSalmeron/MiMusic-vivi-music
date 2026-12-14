@@ -185,7 +185,7 @@ fun ConclusionPage(
             Spacer(modifier = Modifier.height(16.dp))
             SummaryItem(
                 label = stringResource(R.string.recap_summary_top_artist),
-                value = artist.artist.name,
+                value = artist.title,
                 modifier = Modifier.storyEntrance(isVisible, 7),
                 onClick = { onOpenArtist(artist.id) },
             )

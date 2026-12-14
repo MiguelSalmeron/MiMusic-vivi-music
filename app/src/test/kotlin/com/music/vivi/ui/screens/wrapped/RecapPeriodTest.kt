@@ -98,6 +98,20 @@ class RecapPeriodTest {
     }
 
     @Test
+    fun halfHelpersFollowTheCalendarSemester() {
+        val spring = LocalDateTime.of(2026, 3, 10, 12, 0)
+        val autumn = LocalDateTime.of(2026, 10, 25, 12, 0)
+
+        assertEquals("HALF_2026-H1", RecapPeriods.currentHalf(spring).key)
+        assertEquals("HALF_2025-H2", RecapPeriods.previousHalf(spring).key)
+        assertEquals("HALF_2026-H2", RecapPeriods.currentHalf(autumn).key)
+        assertEquals("HALF_2026-H1", RecapPeriods.previousHalf(autumn).key)
+        assertTrue(RecapPeriods.previousHalf(autumn).isWrapped)
+        assertTrue(RecapPeriods.previousHalf(autumn).isEligible(300, 25))
+        assertFalse(RecapPeriods.currentHalf(autumn).isEligible(300, 25))
+    }
+
+    @Test
     fun yearClosesAtStartOfJanuary() {
         val december = LocalDateTime.of(2026, 12, 31, 23, 59)
         val january = LocalDateTime.of(2027, 1, 1, 0, 0)
@@ -175,11 +189,12 @@ class RecapPeriodTest {
 
         assertEquals(keys.size, keys.toSet().size)
         assertTrue("MONTH_2026-09" in keys)
-        assertTrue("SEASON_2026-Q3-N" in keys)
+        assertTrue("HALF_2026-H1" in keys)
         assertTrue("YEAR_2025" in keys)
         assertTrue("WEEK_2026-10-12" in keys)
         assertEquals(8, candidates.count { it is RecapPeriod.Week })
-        assertEquals(4, candidates.count { it is RecapPeriod.Season })
+        assertEquals(2, candidates.count { it is RecapPeriod.Half })
+        assertEquals(0, candidates.count { it is RecapPeriod.Season })
         assertEquals(12, candidates.count { it is RecapPeriod.Month })
         assertEquals(1, candidates.count { it is RecapPeriod.Year })
         assertTrue(candidates.all { it.isClosed && it.isEligible(it.minMinutes, it.minSongs) })
@@ -212,7 +227,7 @@ class RecapPeriodTest {
         val day = RecapPeriods.fromKey("DAY_2026-10-25", now)!!
         val week = RecapPeriods.currentWeek(now, es)
         val month = RecapPeriods.currentMonth(now)
-        val season = RecapPeriods.currentSeason(now, es)
+        val half = RecapPeriods.currentHalf(now)
         val year = RecapPeriod.Year(2025, now)
 
         assertEquals(10L, day.minMinutes)
@@ -221,15 +236,15 @@ class RecapPeriodTest {
         assertEquals(5, week.minSongs)
         assertEquals(120L, month.minMinutes)
         assertEquals(15, month.minSongs)
-        assertEquals(300L, season.minMinutes)
-        assertEquals(25, season.minSongs)
+        assertEquals(300L, half.minMinutes)
+        assertEquals(25, half.minSongs)
         assertEquals(600L, year.minMinutes)
         assertEquals(30, year.minSongs)
 
         assertEquals(10, day.maxPlaylistSongs)
         assertEquals(20, week.maxPlaylistSongs)
         assertEquals(30, month.maxPlaylistSongs)
-        assertEquals(40, season.maxPlaylistSongs)
+        assertEquals(40, half.maxPlaylistSongs)
         assertEquals(50, year.maxPlaylistSongs)
     }
 

@@ -8,7 +8,7 @@ package com.music.vivi.ui.screens.wrapped.pages
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.music.vivi.R
-import com.music.vivi.db.entities.Album
+import com.music.vivi.ui.screens.wrapped.RecapAlbum
 import com.music.vivi.ui.utils.resize
 
 @Composable
@@ -22,7 +22,7 @@ fun WrappedTotalAlbumsScreen(uniqueAlbumCount: Int, isVisible: Boolean) {
 }
 
 @Composable
-fun WrappedTopAlbumScreen(topAlbum: Album?, isVisible: Boolean) {
+fun WrappedTopAlbumScreen(topAlbum: RecapAlbum?, isVisible: Boolean) {
     val minutes = (topAlbum?.timeListened ?: 0L) / 60_000
     StoryCoverPage(
         heading = stringResource(R.string.wrapped_top_album_title),
@@ -35,7 +35,7 @@ fun WrappedTopAlbumScreen(topAlbum: Album?, isVisible: Boolean) {
 }
 
 @Composable
-fun WrappedTop5AlbumsScreen(topAlbums: List<Album>, isVisible: Boolean) {
+fun WrappedTop5AlbumsScreen(topAlbums: List<RecapAlbum>, isVisible: Boolean) {
     StoryRankingPage(
         heading = stringResource(R.string.wrapped_top_5_albums_title),
         items = topAlbums.take(5).map { album ->

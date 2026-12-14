@@ -3,10 +3,13 @@ package com.music.vivi.mimusic
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import androidx.datastore.preferences.core.edit
+import com.music.vivi.constants.CloudRecapsKey
+import com.music.vivi.utils.dataStore
+import com.music.vivi.utils.get
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -89,7 +92,18 @@ class MimusicCloud(private val context: Context) {
         val contextType: String? = null,
         val contextId: String? = null,
         val deviceLabel: String = "phone",
+        /** Present when cloudRecaps is on; defaults keep old outbox JSON deserializable. */
+        val deviceId: String? = null,
+        val artistId: String? = null,
+        val albumId: String? = null,
+        val albumTitle: String? = null,
+        val thumbnailUrl: String? = null,
+        val contextName: String? = null,
+        val isVideo: Boolean = false,
     )
+
+    /** Permanent insert failure (e.g. unknown column before migration); do not re-queue. */
+    class PermanentListenInsertException(message: String) : Exception(message)
 
     @Serializable
     data class LastSession(
@@ -235,8 +249,12 @@ class MimusicCloud(private val context: Context) {
                 insertEvent(cfg, access, draft)
                 Timber.tag(TAG).d("listen_event ok id=%s playedMs=%d", draft.id, draft.playedMs)
             }.onFailure {
-                Timber.tag(TAG).w(it, "event push failed; queued")
-                queueEvent(draft)
+                if (it is PermanentListenInsertException) {
+                    Timber.tag(TAG).e(it, "listen_event permanent failure; not queued")
+                } else {
+                    Timber.tag(TAG).w(it, "event push failed; queued")
+                    queueEvent(draft)
+                }
             }
         }
     }
@@ -275,13 +293,15 @@ class MimusicCloud(private val context: Context) {
         for (ev in box.events) {
             runCatching { insertEvent(cfg, access, ev) }
                 .onFailure {
-                    Timber.tag(TAG).w(it, "flush event failed id=%s", ev.id)
-                    kept += ev
+                    if (it is PermanentListenInsertException) {
+                        Timber.tag(TAG).e(it, "flush event permanent failure id=%s; dropping", ev.id)
+                    } else {
+                        Timber.tag(TAG).w(it, "flush event failed id=%s", ev.id)
+                        kept += ev
+                    }
                 }
         }
         writeOutbox(Outbox(session = session, events = kept))
-        runCatching { deleteOld(cfg, access) }
-            .onFailure { Timber.tag(TAG).w(it, "deleteOld listen_events failed") }
     }
 
     suspend fun fetchLastSession(): LastSession? = withContext(Dispatchers.IO) {
@@ -392,45 +412,79 @@ class MimusicCloud(private val context: Context) {
 
     private suspend fun insertEvent(cfg: Config, access: String, d: ListenEventDraft) {
         val userId = jwtSub(access) ?: error("no sub in JWT")
-        val row = buildJsonObject {
-            put("id", d.id)
-            put("user_id", userId)
-            put("video_id", d.videoId)
-            put("title", d.title)
-            put("artist", d.artist)
-            put("played_ms", d.playedMs)
-            put("listened_at", Instant.ofEpochMilli(d.listenedAtMs).toString())
-            put("context_type", d.contextType?.let { JsonPrimitive(it) } ?: JsonNull)
-            put("context_id", d.contextId?.let { JsonPrimitive(it) } ?: JsonNull)
-            put("device_label", d.deviceLabel)
+        val includeMeta = cloudRecapsEnabled()
+
+        suspend fun postOnce(token: String, withMeta: Boolean): Pair<HttpStatusCode, String> {
+            val row = buildListenEventRow(userId, d, withMeta)
+            var res = http.post("${cfg.supabaseUrl}/rest/v1/listen_events") {
+                header("apikey", cfg.anonKey)
+                header("Authorization", "Bearer $token")
+                header("Prefer", "resolution=ignore-duplicates,return=minimal")
+                contentType(ContentType.Application.Json)
+                setBody(listOf(row))
+            }
+            var text = res.bodyAsText()
+            if (res.status == HttpStatusCode.Unauthorized) {
+                Timber.tag(TAG).w("listen_events 401; refreshing and retrying")
+                val refresh = tokens()?.refreshToken.orEmpty()
+                if (refresh.isEmpty()) error("insert 401: $text")
+                refreshNow(cfg, refresh)
+                res = http.post("${cfg.supabaseUrl}/rest/v1/listen_events") {
+                    header("apikey", cfg.anonKey)
+                    header("Authorization", "Bearer ${tokens()?.accessToken ?: error("no access after refresh")}")
+                    header("Prefer", "resolution=ignore-duplicates,return=minimal")
+                    contentType(ContentType.Application.Json)
+                    setBody(listOf(row))
+                }
+                text = res.bodyAsText()
+            }
+            return res.status to text
         }
-        suspend fun once(token: String) = http.post("${cfg.supabaseUrl}/rest/v1/listen_events") {
-            header("apikey", cfg.anonKey)
-            header("Authorization", "Bearer $token")
-            header("Prefer", "resolution=ignore-duplicates,return=minimal")
-            contentType(ContentType.Application.Json)
-            setBody(listOf(row))
+
+        var token = access
+        val (status, text) = postOnce(token, includeMeta)
+        if (status == HttpStatusCode.Conflict || status.isSuccess()) {
+            return
         }
-        var res = once(access)
-        if (res.status == HttpStatusCode.Unauthorized) {
-            Timber.tag(TAG).w("listen_events 401; refreshing and retrying")
-            val refresh = tokens()?.refreshToken.orEmpty()
-            if (refresh.isEmpty()) error("insert 401: ${res.bodyAsText()}")
-            refreshNow(cfg, refresh)
-            res = once(tokens()?.accessToken ?: error("no access after refresh"))
+        // Flag on + schema still old: retry once with legacy JSON, then disable cloudRecaps.
+        if (includeMeta && status == HttpStatusCode.BadRequest && isUnknownColumnError(text)) {
+            Timber.tag(TAG).e(
+                "listen_events unknown column; retrying once without new fields: %s",
+                text.take(200),
+            )
+            token = tokens()?.accessToken ?: access
+            val (retryStatus, retryText) = postOnce(token, withMeta = false)
+            if (retryStatus == HttpStatusCode.Conflict || retryStatus.isSuccess()) {
+                Timber.tag(TAG).i("schema viejo, desactivo cloudRecaps")
+                disableCloudRecaps()
+                return
+            }
+            Timber.tag(TAG).e("listen_events legacy retry failed status=%s", retryStatus)
+            error("insert ${retryStatus}: $retryText")
         }
-        if (!res.status.isSuccess() && res.status != HttpStatusCode.Conflict) {
-            Timber.tag(TAG).e("listen_events status=%s", res.status)
-            error("insert ${res.status}: ${res.bodyAsText()}")
+        if (status == HttpStatusCode.BadRequest && isUnknownColumnError(text)) {
+            Timber.tag(TAG).e("listen_events unknown column: %s", text.take(200))
+            throw PermanentListenInsertException("unknown column: ${text.take(120)}")
         }
+        Timber.tag(TAG).e("listen_events status=%s", status)
+        error("insert $status: $text")
     }
 
-    private suspend fun deleteOld(cfg: Config, access: String) {
-        val cutoff = Instant.now().minusSeconds(90L * 24 * 3600).toString()
-        http.delete("${cfg.supabaseUrl}/rest/v1/listen_events?listened_at=lt.${cutoff.replace(":", "%3A")}") {
-            header("apikey", cfg.anonKey)
-            header("Authorization", "Bearer $access")
-        }
+    fun cloudRecapsEnabled(): Boolean =
+        context.dataStore.get(CloudRecapsKey, false)
+
+    private suspend fun disableCloudRecaps() {
+        context.dataStore.edit { prefs -> prefs[CloudRecapsKey] = false }
+    }
+
+    private fun isUnknownColumnError(body: String): Boolean {
+        val lower = body.lowercase()
+        return "column" in lower && (
+            "does not exist" in lower ||
+                "could not find" in lower ||
+                "unknown" in lower ||
+                "schema cache" in lower
+            )
     }
 
     suspend fun pushPresence(draft: PresenceDraft): Boolean = mutex.withLock {
@@ -514,6 +568,110 @@ class MimusicCloud(private val context: Context) {
         }.onFailure { Timber.tag(TAG).w(it, "request_pause failed") }.getOrDefault(false)
     }
 
+    /**
+     * Batch ingest for backfill. [events] JSON array items use snake_case keys matching the RPC.
+     * Returns number of newly inserted rows.
+     */
+    suspend fun ingestListenEvents(events: kotlinx.serialization.json.JsonArray): Int = mutex.withLock {
+        val cfg = config() ?: error("no config")
+        if (tokens() == null) error("not signed in")
+        val access = ensureFreshAccess(cfg)
+        val body = buildJsonObject { put("p_events", events) }
+        val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/ingest_listen_events") {
+            header("apikey", cfg.anonKey)
+            header("Authorization", "Bearer $access")
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        val text = res.bodyAsText()
+        if (!res.status.isSuccess()) {
+            if (res.status == HttpStatusCode.BadRequest && isUnknownColumnError(text)) {
+                throw PermanentListenInsertException("ingest unknown column: ${text.take(120)}")
+            }
+            error("ingest_listen_events ${res.status}: $text")
+        }
+        text.trim().toIntOrNull() ?: 0
+    }
+
+    suspend fun statsBounds(): JsonObject? = mutex.withLock {
+        val cfg = config() ?: return null
+        if (tokens() == null) return null
+        runCatching {
+            val access = ensureFreshAccess(cfg)
+            val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/stats_bounds") {
+                header("apikey", cfg.anonKey)
+                header("Authorization", "Bearer $access")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject { })
+            }
+            val text = res.bodyAsText()
+            if (!res.status.isSuccess()) error("stats_bounds ${res.status}: $text")
+            json.parseToJsonElement(text) as? JsonObject
+        }.onFailure { Timber.tag(TAG).w(it, "stats_bounds failed") }.getOrNull()
+    }
+
+    suspend fun statsSummary(
+        fromDate: String,
+        toDate: String,
+        tz: String,
+        excludeVideos: Boolean,
+    ): JsonObject? = mutex.withLock {
+        val cfg = config() ?: return null
+        if (tokens() == null) return null
+        runCatching {
+            val access = ensureFreshAccess(cfg)
+            val body = buildJsonObject {
+                put("p_from", fromDate)
+                put("p_to", toDate)
+                put("p_tz", tz)
+                put("p_exclude_videos", excludeVideos)
+            }
+            val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/stats_summary") {
+                header("apikey", cfg.anonKey)
+                header("Authorization", "Bearer $access")
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+            val text = res.bodyAsText()
+            if (!res.status.isSuccess()) error("stats_summary ${res.status}: $text")
+            json.parseToJsonElement(text) as? JsonObject
+        }.onFailure { Timber.tag(TAG).w(it, "stats_summary failed") }.getOrNull()
+    }
+
+    suspend fun statsTop(
+        kind: String,
+        fromDate: String,
+        toDate: String,
+        tz: String,
+        limit: Int,
+        offset: Int,
+        excludeVideos: Boolean,
+    ): JsonArray? = mutex.withLock {
+        val cfg = config() ?: return null
+        if (tokens() == null) return null
+        runCatching {
+            val access = ensureFreshAccess(cfg)
+            val body = buildJsonObject {
+                put("p_kind", kind)
+                put("p_from", fromDate)
+                put("p_to", toDate)
+                put("p_tz", tz)
+                put("p_limit", limit)
+                put("p_offset", offset)
+                put("p_exclude_videos", excludeVideos)
+            }
+            val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/stats_top") {
+                header("apikey", cfg.anonKey)
+                header("Authorization", "Bearer $access")
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+            val text = res.bodyAsText()
+            if (!res.status.isSuccess()) error("stats_top ${res.status}: $text")
+            json.parseToJsonElement(text) as? JsonArray
+        }.onFailure { Timber.tag(TAG).w(it, "stats_top failed") }.getOrNull()
+    }
+
     /** Fresh access token for Realtime (caller must not log it). */
     suspend fun accessTokenForRealtime(): String? = mutex.withLock {
         val cfg = config() ?: return null
@@ -563,6 +721,44 @@ class MimusicCloud(private val context: Context) {
         private const val KEY_TOKENS = "tokens"
         private const val KEY_DEVICE_ID = "device_id"
         const val DEVICE_LABEL = "Cel"
+
+        /** Columns present only when cloudRecaps / fase3 schema is active. */
+        val CLOUD_RECAPS_LISTEN_COLUMNS: Set<String> = setOf(
+            "device_id",
+            "artist_id",
+            "album_id",
+            "album_title",
+            "thumbnail_url",
+            "context_name",
+            "is_video",
+        )
+
+        /** Builds the PostgREST row; [includeMeta] false = legacy JSON for old schemas. */
+        fun buildListenEventRow(
+            userId: String,
+            d: ListenEventDraft,
+            includeMeta: Boolean,
+        ): JsonObject = buildJsonObject {
+            put("id", d.id)
+            put("user_id", userId)
+            put("video_id", d.videoId)
+            put("title", d.title)
+            put("artist", d.artist)
+            put("played_ms", d.playedMs)
+            put("listened_at", Instant.ofEpochMilli(d.listenedAtMs).toString())
+            put("context_type", d.contextType?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("context_id", d.contextId?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("device_label", d.deviceLabel)
+            if (includeMeta) {
+                put("device_id", d.deviceId?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("artist_id", d.artistId?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("album_id", d.albumId?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("album_title", d.albumTitle?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("thumbnail_url", d.thumbnailUrl?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("context_name", d.contextName?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("is_video", d.isVideo)
+            }
+        }
 
         fun newEventId(): String = UUID.randomUUID().toString()
 

@@ -14,7 +14,7 @@ class RecapSlidesTest {
     private val now = LocalDateTime.of(2026, 10, 25, 12, 0)
     private val month = RecapPeriod.Month(2026, 9, now)
     private val week = RecapPeriod.Week(LocalDate.of(2026, 10, 12), now, DayOfWeek.MONDAY)
-    private val season = RecapPeriod.Season(2026, 3, RecapHemisphere.NORTH, now)
+    private val half = RecapPeriod.Half(2026, 1, now)
     private val year = RecapPeriod.Year(2025, now)
 
     @Test
@@ -83,7 +83,7 @@ class RecapSlidesTest {
 
     @Test
     fun sparseWrappedNeverInsertsSlidesWithoutData() {
-        val slides = RecapSlides.build(season, RecapSlideInput(topSongCount = 1, uniqueSongCount = 1))
+        val slides = RecapSlides.build(half, RecapSlideInput(topSongCount = 1, uniqueSongCount = 1))
         assertEquals(
             listOf(
                 RecapSlideType.WELCOME,
@@ -115,7 +115,7 @@ class RecapSlidesTest {
             RecapSlideType.PLAYLIST,
             RecapSlideType.SUMMARY,
         )
-        listOf(season, year).forEach { period ->
+        listOf(half, year).forEach { period ->
             val slides = RecapSlides.build(
                 period = period,
                 input = richInput,

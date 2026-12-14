@@ -43,17 +43,17 @@ class RecapBrandingAndNavigationTest {
         val now = LocalDateTime.of(2026, 11, 8, 12, 0)
         val week = RecapPeriod.Week(LocalDate.of(2026, 10, 26), now, DayOfWeek.MONDAY)
         val month = RecapPeriod.Month(2026, 10, now)
-        val season = RecapPeriod.Season(2026, 3, RecapHemisphere.NORTH, now)
+        val half = RecapPeriod.Half(2026, 1, now)
         val year = RecapPeriod.Year(2025, now)
-        val legacy = listOf("DAY_2026-11-07", "HALF_2026-H1", "ALL_TIME").map {
+        val legacy = listOf("DAY_2026-11-07", "SEASON_2026-Q3-N", "ALL_TIME").map {
             RecapPeriods.fromKey(it, now)!!
         }
-        val periods = listOf(week, month, season, year) + legacy
+        val periods = listOf(week, month, half, year) + legacy
 
         assertEquals(listOf(week, month), periods.filter(RecapFilter.ALL::matches))
         assertEquals(listOf(week), periods.filter(RecapFilter.WEEKLY::matches))
         assertEquals(listOf(month), periods.filter(RecapFilter.MONTHLY::matches))
-        assertEquals(listOf(season, year), periods.filter { it.isWrapped })
+        assertEquals(listOf(half, year), periods.filter { it.isWrapped })
         assertTrue(legacy.none { it.isEligible(Long.MAX_VALUE, Int.MAX_VALUE) })
     }
 
@@ -68,7 +68,7 @@ class RecapBrandingAndNavigationTest {
         val open = listOf(
             RecapPeriods.currentWeek(now),
             RecapPeriods.currentMonth(now),
-            RecapPeriods.currentSeason(now),
+            RecapPeriods.currentHalf(now),
             RecapPeriod.Year(now.year, now),
         )
         assertTrue(open.none { it.isEligible(it.minMinutes, it.minSongs) })

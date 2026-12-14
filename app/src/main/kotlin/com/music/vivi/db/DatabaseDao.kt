@@ -1202,6 +1202,14 @@ interface DatabaseDao {
     @Query("SELECT * FROM event ORDER BY rowId ASC LIMIT 1")
     fun firstEvent(): Flow<EventWithSong?>
 
+    @Transaction
+    @Query("SELECT * FROM event ORDER BY rowId DESC LIMIT 1")
+    fun lastEvent(): Flow<EventWithSong?>
+
+    /** Backfill: Room events after [afterId], ascending by primary key. */
+    @Query("SELECT * FROM event WHERE id > :afterId ORDER BY id ASC LIMIT :limit")
+    fun eventsAfterId(afterId: Long, limit: Int): List<Event>
+
     @Query("SELECT COUNT(*) FROM event")
     fun eventCount(): Flow<Int>
 

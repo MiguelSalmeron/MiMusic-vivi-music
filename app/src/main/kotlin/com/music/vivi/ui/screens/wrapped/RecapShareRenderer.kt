@@ -21,9 +21,6 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.music.vivi.R
-import com.music.vivi.db.entities.Album
-import com.music.vivi.db.entities.Artist
-import com.music.vivi.db.entities.SongWithStats
 import com.music.vivi.ui.screens.stats.StatsShareRenderer
 import com.music.vivi.ui.screens.stats.posterColors
 import com.music.vivi.utils.makeTimeString
@@ -126,7 +123,7 @@ internal object RecapShareRenderer {
                 Poster(
                     title = getString(R.string.wrapped_top_album_title),
                     subject = album?.title,
-                    detail = album?.artists?.joinToString(", ") { it.name },
+                    detail = album?.artistNames,
                     figure = album?.timeListened?.let { Figure(it / 60_000L, minutes) },
                 )
             }
@@ -242,11 +239,11 @@ internal object RecapShareRenderer {
         }
     }
 
-    private fun SongWithStats.toLine() = Line(title, artistName)
+    private fun RecapSong.toLine() = Line(title, artistName)
 
-    private fun Album.toLine() = Line(title, artists.joinToString(", ") { it.name })
+    private fun RecapAlbum.toLine() = Line(title, artistNames)
 
-    private fun Artist.toLine() = Line(title, timeListened?.toLong()?.let(::makeTimeString))
+    private fun RecapArtist.toLine() = Line(title, timeListened?.toLong()?.let(::makeTimeString))
 
     private class PosterPainter(private val canvas: Canvas, context: Context) {
         private val regular = ResourcesCompat.getFont(context, R.font.outfit) ?: Typeface.SANS_SERIF

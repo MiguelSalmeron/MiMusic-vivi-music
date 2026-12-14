@@ -9,10 +9,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.music.vivi.R
-import com.music.vivi.db.entities.Artist
+import com.music.vivi.ui.screens.wrapped.RecapArtist
 
 @Composable
-fun WrappedTopArtistScreen(topArtist: Artist?, isVisible: Boolean) {
+fun WrappedTopArtistScreen(topArtist: RecapArtist?, isVisible: Boolean) {
     val minutes = (topArtist?.timeListened ?: 0) / 60_000
     StoryCoverPage(
         heading = stringResource(R.string.wrapped_top_artist_title),

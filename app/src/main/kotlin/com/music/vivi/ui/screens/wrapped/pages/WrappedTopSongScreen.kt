@@ -9,10 +9,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.music.vivi.R
-import com.music.vivi.db.entities.SongWithStats
+import com.music.vivi.ui.screens.wrapped.RecapSong
 
 @Composable
-fun WrappedTopSongScreen(topSong: SongWithStats?, isVisible: Boolean) {
+fun WrappedTopSongScreen(topSong: RecapSong?, isVisible: Boolean) {
     val minutes = (topSong?.timeListened ?: 0L) / 60_000
     val plays = topSong?.songCountListened ?: 0
     val detail = when {
