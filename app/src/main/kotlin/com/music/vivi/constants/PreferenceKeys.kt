@@ -142,6 +142,7 @@ val CipherManualUpdate3Key = longPreferencesKey("cipher_manual_update_3")
 // MIMUSIC cloud recaps
 val CloudRecapsKey = booleanPreferencesKey("mimusic_cloud_recaps")
 val MimusicBackfillLastEventIdKey = longPreferencesKey("mimusic_backfill_last_event_id")
+val MimusicLastUpdateCheckKey = longPreferencesKey("mimusic_last_update_check_ms")
 val MimusicBackfillUserIdKey = stringPreferencesKey("mimusic_backfill_user_id")
 
 val EnableNotificationsKey = booleanPreferencesKey("enableNotifications")

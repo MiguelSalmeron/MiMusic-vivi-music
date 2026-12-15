@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mimusic_check_for_update">Buscar actualización</string>
+    <string name="mimusic_check_for_update_desc">Instalada: %1$s (%2$s)</string>
+    <string name="mimusic_update_found">Nueva build %1$s · %2$s</string>
+    <string name="mimusic_download_install">Descargar e instalar</string>
+    <string name="mimusic_update_uptodate">Estás en la beta más reciente</string>
+    <string name="mimusic_update_checking">Buscando…</string>
+    <string name="mimusic_update_error">No se pudo buscar actualizaciones</string>
+    <string name="mimusic_update_digest_mismatch">Descarga corrupta (digest no coincide)</string>
+    <string name="mimusic_update_downloading">Descargando actualización…</string>
+    <string name="mimusic_update_available_title">Hay una actualización de MIMUSIC</string>
+    <string name="mimusic_update_available_body">Nueva build beta %1$s</string>
+    <string name="mimusic_update_channel">Actualizaciones MIMUSIC</string>
+    <string name="mimusic_update_channel_desc">Avisos cuando hay un nuevo beta-latest</string>
+    <string name="mimusic_allow_unknown_apps">Permite instalar apps desconocidas para continuar</string>
+</resources>

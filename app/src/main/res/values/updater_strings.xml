@@ -88,4 +88,20 @@
     <string name="enable_notifications">Enable Notifications</string>
     <string name="download_notifications">Download Notifications</string>
     <string name="download_notifications_desc">Show progress when downloading update.</string>
+
+    <!-- MIMUSIC beta-latest in-app updates -->
+    <string name="mimusic_check_for_update">Check for update</string>
+    <string name="mimusic_check_for_update_desc">Installed: %1$s (%2$s)</string>
+    <string name="mimusic_update_found">New build %1$s · %2$s</string>
+    <string name="mimusic_download_install">Download and install</string>
+    <string name="mimusic_update_uptodate">You are on the latest beta</string>
+    <string name="mimusic_update_checking">Checking…</string>
+    <string name="mimusic_update_error">Could not check for updates</string>
+    <string name="mimusic_update_digest_mismatch">Download corrupted (digest mismatch)</string>
+    <string name="mimusic_update_downloading">Downloading update…</string>
+    <string name="mimusic_update_available_title">MIMUSIC update available</string>
+    <string name="mimusic_update_available_body">New beta build %1$s</string>
+    <string name="mimusic_update_channel">MIMUSIC updates</string>
+    <string name="mimusic_update_channel_desc">Notifications when a new beta-latest build is available</string>
+    <string name="mimusic_allow_unknown_apps">Allow installing unknown apps to continue</string>
 </resources>

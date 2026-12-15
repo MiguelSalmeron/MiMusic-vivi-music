@@ -50,6 +50,20 @@ android {
 //add nightly build label support
         val isNightly = project.hasProperty("nightly") && project.property("nightly") == "true"
         buildConfigField("Boolean", "IS_NIGHTLY", isNightly.toString())
+
+        // MIMUSIC in-app updates: CI injects GIT_SHA + BUILD_TIME_MS; local stays cache-friendly.
+        val gitSha = (System.getenv("GIT_SHA")
+            ?: (project.findProperty("GIT_SHA") as? String))
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "dev"
+        val buildTimeMs = (System.getenv("BUILD_TIME_MS")
+            ?: (project.findProperty("BUILD_TIME_MS") as? String))
+            ?.trim()
+            ?.toLongOrNull()
+            ?: 0L
+        buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
+        buildConfigField("long", "BUILD_TIME_MS", "${buildTimeMs}L")
     }
     
 

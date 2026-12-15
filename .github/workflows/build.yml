@@ -55,7 +55,10 @@ jobs:
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+          GIT_SHA: ${{ github.sha }}
         run: |
+          # Epoch ms for update freshness (CI only; local builds keep BUILD_TIME_MS=0).
+          export BUILD_TIME_MS="$(date +%s)000"
           ./gradlew assembleUniversalGmsDebug --no-configuration-cache --console=plain --warning-mode summary
 
       - name: Upload Debug APK

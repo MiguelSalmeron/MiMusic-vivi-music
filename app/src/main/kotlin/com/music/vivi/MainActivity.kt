@@ -158,16 +158,10 @@ import com.music.vivi.constants.MiniPlayerBottomSpacing
 import com.music.vivi.constants.MiniPlayerHeight
 import com.music.vivi.constants.NavigationBarAnimationSpec
 import com.music.vivi.constants.NavigationBarHeight
-import com.music.vivi.vivimusic.updater.checkForUpdate
-import com.music.vivi.vivimusic.updater.getAutoUpdateCheckSetting
-import com.music.vivi.vivimusic.updater.isNewerVersion
 import com.music.vivi.vivimusic.updater.saveUpdateAvailableState
-import com.music.vivi.vivimusic.updater.getUpdateNotificationsSetting
-import com.music.vivi.vivimusic.updater.getBetaUpdatesSetting
 import com.music.vivi.vivimusic.updater.getUpdateAvailableState
-import com.music.vivi.vivimusic.updater.shouldRunNightlyCheck
-import com.music.vivi.vivimusic.updater.markNightlyCheckDone
-import com.music.vivi.vivimusic.UpdateNotificationHelper
+import com.music.vivi.mimusic.update.BetaUpdateChecker
+import com.music.vivi.mimusic.update.BetaUpdateNotifier
 import android.util.Log
 import androidx.compose.ui.platform.LocalContext
 import com.music.vivi.constants.PauseListenHistoryKey
@@ -432,42 +426,14 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(Unit) {
-            if (getAutoUpdateCheckSetting(context)) {
-                val betaEnabled = getBetaUpdatesSetting(context)
-
-                // Beta/nightly path: only run once per day at 9 PM or later.
-                // The run-number comparison ("is there a new commit?") is already
-                // handled inside checkForUpdate — we just gate WHEN it is allowed
-                // to execute so it doesn't fire on every single app launch.
-                if (betaEnabled && !shouldRunNightlyCheck(context)) {
-                    Log.d("UpdateCheck", "Beta check skipped: outside 9 PM window or already ran today")
-                    return@LaunchedEffect
-                }
-
-                // Delay to not block app startup
-                delay(2000L)
-                checkForUpdate(
-                    context = context,
-                    onSuccess = { latestVersion, isAvailable, _, _, _, _, _, _ ->
-                        val currentVersion = BuildConfig.VERSION_NAME
-                        Log.d("UpdateCheck", "Startup check success. Latest: $latestVersion, Current: $currentVersion, isAvailable: $isAvailable")
-                        saveUpdateAvailableState(context, isAvailable)
-
-                        if (isAvailable && getUpdateNotificationsSetting(context)) {
-                            Log.d("UpdateCheck", "Posting update notification for $latestVersion")
-                            UpdateNotificationHelper.showUpdateNotification(context, latestVersion)
-                        }
-
-                        // Stamp today so no more nightly checks until tomorrow 9 PM
-                        if (betaEnabled) markNightlyCheckDone(context)
-                    },
-                    onError = {
-                        Log.e("UpdateCheck", "Startup check failed")
-                        // Do not clear the state on error, in case of offline launch
-                        // Note: we do NOT stamp markNightlyCheckDone on error so it
-                        // can retry later the same night if the user reopens the app.
-                    }
-                )
+            // MIMUSIC beta-latest: at most once every 12 h (DataStore). No WorkManager.
+            delay(2000L)
+            val result = BetaUpdateChecker.check(context, automatic = true, notify = true)
+            result.onSuccess { checked ->
+                val available = checked?.available == true
+                saveUpdateAvailableState(context, available)
+            }.onFailure {
+                Log.e("UpdateCheck", "MIMUSIC beta-latest check failed", it)
             }
         }
 
@@ -859,23 +825,14 @@ class MainActivity : ComponentActivity() {
                 }
                 
                 LaunchedEffect(isUpdateAvailable.value) {
-                    if (isUpdateAvailable.value && getUpdateNotificationsSetting(context)) {
+                    if (isUpdateAvailable.value) {
                         delay(200) // Ensure Snackbar collector is ready before emitting
                         SnackbarManager.show(
-                            messageResource = R.string.new_version_found,
-                            actionLabel = R.string.action_view_update,
+                            messageResource = R.string.mimusic_update_available_title,
+                            actionLabel = R.string.mimusic_check_for_update,
                             duration = SnackbarDuration.Indefinite,
                             onAction = {
-                                val isFoss = !BuildConfig.CAST_AVAILABLE
-                                if (isFoss) {
-                                    val intent = Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse("https://github.com/vivizzz007/vivi-music/releases/latest")
-                                    )
-                                    context.startActivity(intent)
-                                } else {
-                                    navController.navigate("update")
-                                }
+                                navController.navigate("settings/update")
                             }
                         )
                     }
@@ -894,6 +851,9 @@ class MainActivity : ComponentActivity() {
                         pendingIntent = null
                     } else {
                         handleDeepLinkIntent(intent, navController)
+                    }
+                    if (intent?.getBooleanExtra(BetaUpdateNotifier.EXTRA_OPEN_UPDATE_SETTINGS, false) == true) {
+                        navController.navigate("settings/update")
                     }
                 }
 
