@@ -12,7 +12,8 @@ data class SongWithStats(
     val id: String,
     val title: String,
     val artistName: String?,
-    val thumbnailUrl: String,
+    // Nullable like SongEntity.thumbnailUrl — Room NPE'd Estadísticas when a top song had no art.
+    val thumbnailUrl: String?,
     val songCountListened: Int,
     val timeListened: Long?,
     val isVideo: Boolean = false,

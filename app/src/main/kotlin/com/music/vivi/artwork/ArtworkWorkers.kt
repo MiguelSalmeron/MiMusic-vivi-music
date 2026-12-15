@@ -86,7 +86,8 @@ object ArtworkWorkScheduler {
     private const val REFRESH_WORK = "offline_artwork_refresh"
 
     fun enable(context: Context, wifiOnly: Boolean? = null) {
-        val manager = WorkManager.getInstance(context)
+        // CrashActivity runs in :crash without WorkManagerInitializer — never hard-crash there.
+        val manager = runCatching { WorkManager.getInstance(context) }.getOrNull() ?: return
         val constraints = constraints(wifiOnly)
         val backfill = OneTimeWorkRequestBuilder<ArtworkBackfillWorker>()
             .setConstraints(constraints)
@@ -121,10 +122,12 @@ object ArtworkWorkScheduler {
     }
 
     fun disable(context: Context) {
-        WorkManager.getInstance(context).apply {
-            cancelUniqueWork(BACKFILL_WORK)
-            cancelUniqueWork(DOWNLOAD_WORK)
-            cancelUniqueWork(REFRESH_WORK)
+        runCatching {
+            WorkManager.getInstance(context).apply {
+                cancelUniqueWork(BACKFILL_WORK)
+                cancelUniqueWork(DOWNLOAD_WORK)
+                cancelUniqueWork(REFRESH_WORK)
+            }
         }
     }
 
