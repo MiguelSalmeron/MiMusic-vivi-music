@@ -363,9 +363,6 @@
     <!-- Updater -->
     <string name="updater">Mise à jour</string>
     <string name="check_for_updates">Rechercher automatiquement les mises à jour</string>
-    <string name="update_available_title">Mise à jour disponible</string>
-    <string name="update_channel_name">Mises à jour de l\'application</string>
-    <string name="update_channel_desc">Notifications concernant les nouvelles versions</string>
 
     <!-- Offload -->
     <string name="audio_offload">Activer le déchargement</string>

@@ -225,9 +225,6 @@
     <string name="updater">Frissítések</string>
     <string name="check_for_updates">Frissítések automatikus keresése</string>
     <string name="update_notifications">Frissítések értesítéseinek bekapcsolása</string>
-    <string name="update_available_title">Frissítés elérhető</string>
-    <string name="update_channel_name">Alkalmazás frissítések</string>
-    <string name="update_channel_desc">Értesítés új verziókról</string>
     <string name="audio_offload">Audio-kiszervezés engedélyezése</string>
     <string name="audio_offload_description">Hardveres kiszervezés használata. Bár a kikapcsolása jobban merítheti az akkumulátort, segíthet, ha hibát észlelsz a lejátszásban vagy az effekteknél</string>
     <string name="google_cast">Google Cast</string>

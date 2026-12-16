@@ -1,19 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="server_error">Sunucu hatası (%1$s)</string>
-    <string name="playing_status">Çalıyor</string>
-    <string name="paused_status">Duraklatıldı</string>
-    <string name="download_progress_channel">İndirme İlerlemesi</string>
-    <string name="download_progress_description">İndirme Bildirimleri</string>
-    <string name="update_failed">Güncelleme Başarısız</string>
-    <string name="failed_to_download_version">Sürüm %1$s indirilemedi</string>
-    <string name="failed_to_download_version_error">Sürüm %1$s ayrıştırılırken hata oluştu : %2$s</string>
-    <string name="downloading_update">Güncelleme indiriliyor...</string>
-    <string name="version_file_size">Versiyon %1$s ~ %2$s MB</string>
-    <string name="starting">Başlıyor...</string>
-    <string name="version_progress">Versiyon %1$s (%2$d%%)</string>
-    <string name="update_ready">Güncelleme hazır</string>
-    <string name="tap_to_install_version">Versiyon %1$s yüklemek için dokunun</string>
     <string name="back_content_desc">Geri</string>
     <string name="settings_title">Ayarlar</string>
     <string name="changelog">Değişiklikler</string>
@@ -23,23 +9,17 @@
     <string name="update_includes_features">Bu güncelleme, vivi-music %1$s\'den yeni özellikler ve en son güncellemeleri içeriyor, bu da uygulamanızı daha da kullanışlı hale getiriyor. Daha fazla bilgi için %2$s adresini ziyaret edin.</string>
     <string name="whats_new">Yeni neler var?</string>
     <string name="update_available">Güncelleme mevcut</string>
-    <string name="checking_for_updates">Güncellemeler kontrol ediliyor…</string>
-    <string name="cant_check_updates">Güncellemeler kontrol edilemiyor</string>
     <string name="app_up_to_date">Uygulama güncel</string>
     <string name="version">Versiyon %1$s</string>
     <string name="released">Yayınlandı: %1$s</string>
     <string name="update_preview">Güncelleme önizlemesi</string>
     <string name="downloading_percent">İndiriliyor… %1$d%%</string>
-    <string name="download_failed">İndirme başarısız</string>
     <string name="new_features_include">Yeni özellikler şunları içerir:</string>
     <string name="mobile_network_warning">Mobil ağ üzerinden veya dolaşımdayken güncelleme indirmek ek ücretlere neden olabilir.</string>
     <string name="update_size">Güncelleme boyutu: %1$s MB</string>
     <string name="check_internet_connection">İnternet bağlantınızı kontrol edin ve tekrar deneyin.</string>
     <string name="vivi_music_version">MIMUSIC versiyon %1$s</string>
     <string name="last_checked">Son kontrol: %1$s</string>
-    <string name="install">Yükle</string>
-    <string name="check_for_update">Güncelleme kontrol et</string>
-    <string name="no_changelog_available">Değişiklikler mevcut değil</string>
     <string name="system_update">Sistem güncellemesi</string>
     <string name="app_updates_title">Uygulama güncellemeleri</string>
     <string name="update_settings_title">Güncelleme ayarları</string>

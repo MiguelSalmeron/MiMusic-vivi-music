@@ -209,9 +209,6 @@
     <string name="check_for_updates">Conferir se há atualizações automaticamente</string>
     <string name="lyrics_romanize_macedonian">Romanizar letras em Macedônio</string>
     <string name="update_notifications">Ativar notificações de atualizações</string>
-    <string name="update_available_title">Atualização disponível</string>
-    <string name="update_channel_name">Atualizações do aplicativo</string>
-    <string name="update_channel_desc">Notificações sobre novas versões</string>
     <string name="discord_use_details">Usar detalhes ao invés do estado</string>
     <string name="discord_use_details_description">Mostrar o título da música destacadamente em vez do nome do artista</string>
     <string name="integrations">Integrações</string>

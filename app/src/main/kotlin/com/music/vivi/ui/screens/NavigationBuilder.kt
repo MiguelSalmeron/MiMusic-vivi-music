@@ -71,7 +71,6 @@ import com.music.vivi.ui.screens.settings.UpdateSettings
 import com.music.vivi.ui.screens.settings.NotificationPermission
 import com.music.vivi.ui.screens.wrapped.RecapHubScreen
 import com.music.vivi.ui.screens.wrapped.WrappedScreen
-import com.music.vivi.vivimusic.updater.UpdateScreen
 import com.music.vivi.utils.rememberEnumPreference
 import com.music.vivi.utils.rememberPreference
 import com.music.vivi.vivimusic.changelog.ChangelogScreen
@@ -435,10 +434,6 @@ fun NavGraphBuilder.navigationBuilder(
 
     composable("settings/about") {
         AboutScreen(navController, scrollBehavior)
-    }
-
-    composable("update") {
-        UpdateScreen(navController)
     }
 
     composable("login") {

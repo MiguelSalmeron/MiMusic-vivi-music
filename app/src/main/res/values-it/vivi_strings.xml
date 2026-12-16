@@ -210,9 +210,6 @@
     <string name="updater">Aggiornamenti</string>
     <string name="check_for_updates">Controlla automaticamente se ci sono aggiornamenti</string>
     <string name="update_notifications">Attiva le notifiche sugli aggiornamenti</string>
-    <string name="update_available_title">Un aggiornamento è disponibile</string>
-    <string name="update_channel_name">Aggiornamenti dell\'app</string>
-    <string name="update_channel_desc">Notifiche sulle nuove versioni</string>
     <string name="lyrics_romanize_macedonian">Romanizza testo in macedone</string>
     <string name="enable_scrobbling">Attiva scrobbling</string>
     <string name="lastfm_now_playing">Invia l\'ascolto attuale</string>
