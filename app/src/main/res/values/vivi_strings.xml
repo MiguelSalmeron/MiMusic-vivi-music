@@ -1308,6 +1308,7 @@
     <string name="stats_share_failed">The image could not be created</string>
     <string name="stats_show_more">Show more</string>
     <string name="stats_show_less">Show less</string>
+    <string name="stats_cloud_fallback">Cloud stats unavailable. Showing history from this device.</string>
     <string name="stats_empty_period">Nothing played in this period</string>
     <string name="stats_profile_badge">LISTENER PROFILE</string>
     <string name="stats_profile_card_title">Your period profile</string>

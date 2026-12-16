@@ -842,7 +842,8 @@
     <string name="stats_share_failed">No se pudo crear la imagen</string>
     <string name="stats_show_more">Ver más</string>
     <string name="stats_show_less">Ver menos</string>
-    <string name="stats_empty_period">Nada reproducido en este período</string>
+    <string name="stats_cloud_fallback">Estadísticas en la nube no disponibles. Mostrando historial de este dispositivo.</string>
+    <string name="stats_empty_period">Sin escuchas en este periodo</string>
     <string name="stats_profile_badge">PERFIL DE OYENTE</string>
     <string name="stats_profile_card_title">Tu perfil del período</string>
     <string name="stats_profile_share">Compartir perfil</string>

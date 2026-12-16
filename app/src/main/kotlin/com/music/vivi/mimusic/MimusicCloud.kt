@@ -646,12 +646,16 @@ class MimusicCloud(private val context: Context) {
         limit: Int,
         offset: Int,
         excludeVideos: Boolean,
+        useDeviceRpc: Boolean = false,
+        deviceLabel: String? = null,
     ): JsonArray? = mutex.withLock {
         val cfg = config() ?: return null
         if (tokens() == null) return null
-        runCatching {
+        val rpc = if (useDeviceRpc) "stats_top_by_device" else "stats_top"
+        try {
             val access = ensureFreshAccess(cfg)
             val body = buildJsonObject {
+                if (useDeviceRpc) put("p_device_label", deviceLabel?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("p_kind", kind)
                 put("p_from", fromDate)
                 put("p_to", toDate)
@@ -660,16 +664,26 @@ class MimusicCloud(private val context: Context) {
                 put("p_offset", offset)
                 put("p_exclude_videos", excludeVideos)
             }
-            val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/stats_top") {
+            val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/$rpc") {
                 header("apikey", cfg.anonKey)
                 header("Authorization", "Bearer $access")
                 contentType(ContentType.Application.Json)
                 setBody(body)
             }
             val text = res.bodyAsText()
-            if (!res.status.isSuccess()) error("stats_top ${res.status}: $text")
+            if (!res.status.isSuccess()) {
+                if (useDeviceRpc && missingDeviceRpc(text)) throw MissingDeviceRpc()
+                error("$rpc ${res.status}")
+            }
             json.parseToJsonElement(text) as? JsonArray
-        }.onFailure { Timber.tag(TAG).w(it, "stats_top failed") }.getOrNull()
+        } catch (e: MissingDeviceRpc) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.tag(TAG).w(e, "$rpc failed")
+            null
+        }
     }
 
     /** Fresh access token for Realtime (caller must not log it). */
@@ -830,4 +844,12 @@ class MimusicCloud(private val context: Context) {
             return obj["sub"]?.jsonPrimitive?.content
         }
     }
+}
+
+internal class MissingDeviceRpc : java.io.IOException("stats_top_by_device unavailable")
+
+internal fun missingDeviceRpc(body: String): Boolean {
+    val error = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return false
+    val code = (error["code"] as? JsonPrimitive)?.content
+    return code == "PGRST202" || (code == "42883" && "stats_top_by_device" in body)
 }

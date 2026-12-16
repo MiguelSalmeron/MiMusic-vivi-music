@@ -7,9 +7,9 @@ package com.music.vivi.viewmodels
 
 import android.content.Context
 import com.music.vivi.constants.CloudRecapsKey
-import com.music.vivi.ui.screens.stats.DeviceStats
-import com.music.vivi.ui.screens.stats.loadDeviceRanking
-import com.music.vivi.ui.screens.wrapped.RecapTopKind
+import com.music.vivi.ui.screens.stats.DeviceStatsState
+import com.music.vivi.ui.screens.stats.deviceRankings
+import com.music.vivi.ui.screens.wrapped.CloudRecapDataSource
 import com.music.vivi.ui.screens.wrapped.SelectingRecapDataSource
 import com.music.vivi.ui.screens.wrapped.toWallClockLocalDateTime
 import kotlinx.coroutines.Dispatchers
@@ -150,27 +150,38 @@ constructor(
             .distinctUntilChanged(),
     ) { option, index, settings -> Triple(option, index, settings) }
         .flatMapLatest { (option, index, settings) ->
-            flow<DeviceStats?> {
-                emit(null)
+            flow<DeviceStatsState> {
                 val (enabled, hideVideos) = settings
-                if (!enabled) return@flow
+                if (!enabled) {
+                    emit(DeviceStatsState.Local)
+                    return@flow
+                }
+                emit(DeviceStatsState.Loading)
                 val (from, to) = getPeriodRange(option, index)
                 val period = RecapPeriod.AllTime(
                     from.toWallClockLocalDateTime().toLocalDate().atStartOfDay(),
                     (to + 1).toWallClockLocalDateTime(),
                 )
                 val selection = recapSelector.select(period, hideVideos, useCache = false)
-                if (!selection.isCloud) return@flow
-                suspend fun ranking(kind: RecapTopKind) = loadDeviceRanking(selection.summary) { offset ->
-                    selection.source.top(kind, period, 100, offset, hideVideos)
+                val source = selection.source as? CloudRecapDataSource
+                if (source == null) {
+                    emit(DeviceStatsState.Fallback)
+                    return@flow
                 }
-                emit(withTimeoutOrNull(15_000L) {
-                    DeviceStats(selection.summary, ranking(RecapTopKind.SONG), ranking(RecapTopKind.ARTIST))
-                })
-            }.catch { emit(null) }
+                val rankings = withTimeoutOrNull(15_000L) {
+                    deviceRankings(
+                        selection.summary,
+                        remote = { kind, label ->
+                            source.fetchTop(kind, period, 20, 0, hideVideos, useDeviceRpc = true, deviceLabel = label)
+                        },
+                        legacy = { kind, offset -> source.top(kind, period, 100, offset, hideVideos) },
+                    )
+                }
+                emit(if (rankings == null) DeviceStatsState.Fallback else DeviceStatsState.Ready(selection.summary, rankings))
+            }.catch { emit(DeviceStatsState.Fallback) }
         }
         .flowOn(Dispatchers.IO)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), null)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), DeviceStatsState.Local)
 
     val totalPlayTime =
         combine(

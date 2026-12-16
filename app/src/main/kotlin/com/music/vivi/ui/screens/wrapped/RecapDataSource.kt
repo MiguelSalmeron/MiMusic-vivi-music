@@ -198,6 +198,16 @@ class CloudRecapDataSource(private val cloud: MimusicCloud) : RecapDataSource {
         limit: Int,
         offset: Int,
         hideVideos: Boolean,
+    ): List<RecapTopItem> = fetchTop(kind, period, limit, offset, hideVideos)
+
+    internal suspend fun fetchTop(
+        kind: RecapTopKind,
+        period: RecapPeriod,
+        limit: Int,
+        offset: Int,
+        hideVideos: Boolean,
+        useDeviceRpc: Boolean = false,
+        deviceLabel: String? = null,
     ): List<RecapTopItem> {
         val range = period.cloudRange()
         val array = cloud.statsTop(
@@ -208,6 +218,8 @@ class CloudRecapDataSource(private val cloud: MimusicCloud) : RecapDataSource {
             limit = limit,
             offset = offset,
             excludeVideos = hideVideos,
+            useDeviceRpc = useDeviceRpc,
+            deviceLabel = deviceLabel,
         ) ?: throw IOException("stats_top unavailable")
         return mapCloudTop(array)
     }
@@ -222,21 +234,19 @@ class CloudRecapDataSource(private val cloud: MimusicCloud) : RecapDataSource {
     }
 }
 
-private data class CloudRange(val from: String, val to: String, val tz: String)
+internal data class CloudRange(val startUtc: Instant, val endUtc: Instant, val zone: ZoneId) {
+    val from get() = startUtc.atZone(zone).toLocalDate().toString()
+    val to get() = endUtc.atZone(zone).toLocalDate().toString()
+    val tz get() = zone.id
+}
 
-/**
- * `[from, to)` as ISO **local calendar** dates plus the device zone id.
- * RPCs interpret the window in [tz], so Half/Year starting at local midnight does not shift ~6h
- * the way a naive UTC Instant would. Do not convert [start]/[endExclusive] through UTC here.
- */
-private fun RecapPeriod.cloudRange(): CloudRange {
+internal fun RecapPeriod.cloudRange(zone: ZoneId = ZoneId.systemDefault()): CloudRange {
     val end = endExclusive
-    // An open period ends "now": include today by rounding up to the next midnight.
     val endDate = if (end.toLocalTime() == LocalTime.MIDNIGHT) end.toLocalDate() else end.toLocalDate().plusDays(1)
     return CloudRange(
-        from = start.toLocalDate().toString(),
-        to = endDate.toString(),
-        tz = ZoneId.systemDefault().id,
+        start.toLocalDate().atStartOfDay(zone).toInstant(),
+        endDate.atStartOfDay(zone).toInstant(),
+        zone,
     )
 }
 

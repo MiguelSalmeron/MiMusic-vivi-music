@@ -7,7 +7,7 @@ package com.music.vivi.ui.screens
 
 import android.text.format.DateFormat
 import com.music.vivi.ui.screens.stats.percent
-import com.music.vivi.ui.screens.stats.rankFor
+import com.music.vivi.ui.screens.stats.DeviceStatsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -236,13 +236,14 @@ fun StatsScreen(
         }
     }
     val deviceStats by viewModel.deviceStats.collectAsStateWithLifecycle()
-    val cloud = deviceStats
-    val summary = cloud?.summary
+    val ready = deviceStats as? DeviceStatsState.Ready
+    val cloud = ready?.rankings?.get(null)
+    val summary = ready?.summary
     val totalPlayTime = summary?.totalPlayTimeMs ?: localTotalPlayTime
     val uniqueSongsCount = summary?.uniqueSongs ?: localUniqueSongsCount
     val uniqueArtistsCount = summary?.uniqueArtists ?: localUniqueArtistsCount
     val uniqueAlbumsCount = summary?.uniqueAlbums ?: localUniqueAlbumsCount
-    var device by remember(selectedOption, indexChips, cloud != null) { mutableStateOf<String?>(null) }
+    var device by remember(selectedOption, indexChips, ready != null) { mutableStateOf<String?>(null) }
     val figure = listeningFigure(totalPlayTime)
     val figureUnit = stringResource(
         if (figure.unit == ListeningUnit.HOURS) R.string.stats_share_hours else R.string.stats_share_minutes,
@@ -252,8 +253,8 @@ fun StatsScreen(
     } else {
         null
     }
-    val topSong = mostPlayedSongsStats.firstOrNull().takeIf { cloud == null }
-    val topArtist = mostPlayedArtists.firstOrNull().takeIf { cloud == null }
+    val topSong = mostPlayedSongsStats.firstOrNull().takeIf { ready == null }
+    val topArtist = mostPlayedArtists.firstOrNull().takeIf { ready == null }
     val cloudSong = cloud?.songs?.firstOrNull()
     val cloudArtist = cloud?.artists?.firstOrNull()
     val countsLabel = listOf(
@@ -261,7 +262,7 @@ fun StatsScreen(
         uniqueArtistsCount to stringResource(R.string.artists),
         uniqueAlbumsCount to stringResource(R.string.albums),
     ).joinToString("  ·  ") { (count, label) -> "$count $label" }
-    val hasActivity = totalPlayTime > 0L || (cloud == null && mostPlayedSongsStats.isNotEmpty())
+    val hasActivity = totalPlayTime > 0L || (ready == null && mostPlayedSongsStats.isNotEmpty())
     val songDetail = topSong?.let { song ->
         listOf(
             pluralStringResource(R.plurals.n_time, song.songCountListened, song.songCountListened),
@@ -407,6 +408,19 @@ fun StatsScreen(
                 )
             }
 
+            if (deviceStats == DeviceStatsState.Loading) {
+                item(key = "stats_loading") {
+                    androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            } else if (deviceStats == DeviceStatsState.Fallback) {
+                item(key = "stats_fallback") {
+                    Text(
+                        stringResource(R.string.stats_cloud_fallback),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
             item(key = "stats_hero") {
                 StatsWrappedHero(
                     periodLabel = periodLabel,
@@ -496,7 +510,7 @@ fun StatsScreen(
                         selected = rank,
                         onSelect = { rank = it },
                     )
-                    if (cloud != null && (rank == StatsRank.SONGS || rank == StatsRank.ARTISTS)) {
+                    if (ready != null && (rank == StatsRank.SONGS || rank == StatsRank.ARTISTS)) {
                         Row(
                             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -514,9 +528,8 @@ fun StatsScreen(
                             }
                         }
                         val songs = rank == StatsRank.SONGS
-                        val rows = remember(cloud, songs, device) {
-                            (if (songs) cloud.songs else cloud.artists).rankFor(device)
-                        }
+                        val ranking = ready.rankings[device]
+                        val rows = (if (songs) ranking?.songs else ranking?.artists).orEmpty()
                         if (rows.isEmpty()) EmptyRankText()
                         rows.take(if (rankExpanded) 20 else 5).forEachIndexed { index, row ->
                             RankRow(
