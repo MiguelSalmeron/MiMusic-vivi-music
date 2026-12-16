@@ -100,13 +100,13 @@ import com.music.vivi.ui.utils.backToMain
 import com.music.vivi.utils.makeTimeString
 import com.music.vivi.viewmodels.PlaylistStatsMode
 import com.music.vivi.viewmodels.StatsViewModel
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.TemporalAdjusters
-import java.time.temporal.WeekFields
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -160,8 +160,9 @@ fun StatsScreen(
         viewModel.closedRecapPeriod(selectedOption, indexChips, currentDate)?.key
     }
 
-    val firstDay = remember { WeekFields.of(Locale.getDefault()).firstDayOfWeek }
-    val currentWeekStart = remember(currentDate, firstDay) {
+    // Weeks always start Monday (same as RecapPeriods / statToPeriod), not locale WeekFields.
+    val firstDay = DayOfWeek.MONDAY
+    val currentWeekStart = remember(currentDate) {
         currentDate.toLocalDate().with(TemporalAdjusters.previousOrSame(firstDay))
     }
 

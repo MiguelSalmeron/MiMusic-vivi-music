@@ -17,7 +17,6 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.TemporalAdjusters
-import java.time.temporal.WeekFields
 import java.util.Locale
 
 /**
@@ -352,8 +351,9 @@ fun RecapRecordEntity?.readState(period: RecapPeriod): RecapReadState {
 }
 
 object RecapPeriods {
-    fun firstDayOfWeek(locale: Locale): DayOfWeek =
-        WeekFields.of(locale).firstDayOfWeek
+    /** Weeks always start on Monday, independent of [locale] / device language. */
+    @Suppress("UNUSED_PARAMETER")
+    fun firstDayOfWeek(locale: Locale): DayOfWeek = DayOfWeek.MONDAY
 
     fun weekOf(date: LocalDate, now: LocalDateTime, locale: Locale): RecapPeriod.Week {
         val firstDay = firstDayOfWeek(locale)

@@ -5,6 +5,7 @@ import com.music.vivi.db.entities.EventWithSong
 import com.music.vivi.db.entities.RecapRecordEntity
 import com.music.vivi.db.entities.Song
 import com.music.vivi.db.entities.SongEntity
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -23,14 +24,18 @@ class RecapPeriodTest {
 
     @Test
     fun weekStartFollowsFirstDayOfWeekOfLocale() {
-        val start = LocalDate.of(2026, 10, 25)
+        // Always Monday, even for Locale.US (Sunday-first) and es-ES.
+        val start = LocalDate.of(2026, 10, 25) // Sunday
 
         val usWeek = RecapPeriods.weekOf(start, now, us)
         val esWeek = RecapPeriods.weekOf(start, now, es)
 
-        assertEquals(LocalDate.of(2026, 10, 25), usWeek.startDate)
+        assertEquals(LocalDate.of(2026, 10, 19), usWeek.startDate)
         assertEquals(LocalDate.of(2026, 10, 19), esWeek.startDate)
+        assertEquals("WEEK_2026-10-19", usWeek.key)
         assertEquals("WEEK_2026-10-19", esWeek.key)
+        assertEquals(DayOfWeek.MONDAY, usWeek.firstDay)
+        assertEquals(DayOfWeek.MONDAY, esWeek.firstDay)
         assertEquals(LocalDate.of(2026, 10, 26), esWeek.endExclusive.toLocalDate())
     }
 
