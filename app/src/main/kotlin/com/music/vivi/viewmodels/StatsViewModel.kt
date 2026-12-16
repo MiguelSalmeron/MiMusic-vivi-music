@@ -6,6 +6,15 @@
 package com.music.vivi.viewmodels
 
 import android.content.Context
+import com.music.vivi.constants.CloudRecapsKey
+import com.music.vivi.ui.screens.stats.DeviceStats
+import com.music.vivi.ui.screens.stats.loadDeviceRanking
+import com.music.vivi.ui.screens.wrapped.RecapTopKind
+import com.music.vivi.ui.screens.wrapped.SelectingRecapDataSource
+import com.music.vivi.ui.screens.wrapped.toWallClockLocalDateTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.music.innertube.YouTube
@@ -114,6 +123,7 @@ class StatsViewModel
 constructor(
     @ApplicationContext private val context: Context,
     val database: MusicDatabase,
+    private val recapSelector: SelectingRecapDataSource,
     private val playlistMembershipRepository: PlaylistMembershipRepository,
 ) : ViewModel() {
     val selectedOption = MutableStateFlow(OptionStats.CONTINUOUS)
@@ -132,6 +142,35 @@ constructor(
         }
         return Pair(fromTimeStamp, toTimeStamp)
     }
+
+    val deviceStats = combine(
+        selectedOption,
+        indexChips,
+        context.dataStore.data.map { (it[CloudRecapsKey] ?: false) to (it[HideVideoSongsKey] ?: false) }
+            .distinctUntilChanged(),
+    ) { option, index, settings -> Triple(option, index, settings) }
+        .flatMapLatest { (option, index, settings) ->
+            flow<DeviceStats?> {
+                emit(null)
+                val (enabled, hideVideos) = settings
+                if (!enabled) return@flow
+                val (from, to) = getPeriodRange(option, index)
+                val period = RecapPeriod.AllTime(
+                    from.toWallClockLocalDateTime().toLocalDate().atStartOfDay(),
+                    (to + 1).toWallClockLocalDateTime(),
+                )
+                val selection = recapSelector.select(period, hideVideos, useCache = false)
+                if (!selection.isCloud) return@flow
+                suspend fun ranking(kind: RecapTopKind) = loadDeviceRanking(selection.summary) { offset ->
+                    selection.source.top(kind, period, 100, offset, hideVideos)
+                }
+                emit(withTimeoutOrNull(15_000L) {
+                    DeviceStats(selection.summary, ranking(RecapTopKind.SONG), ranking(RecapTopKind.ARTIST))
+                })
+            }.catch { emit(null) }
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), null)
 
     val totalPlayTime =
         combine(

@@ -189,28 +189,7 @@ class CloudRecapDataSource(private val cloud: MimusicCloud) : RecapDataSource {
         val range = period.cloudRange()
         val obj = cloud.statsSummary(range.from, range.to, range.tz, hideVideos)
             ?: throw IOException("stats_summary unavailable")
-        return RecapSummary(
-            totalPlayTimeMs = obj.long("total_ms"),
-            plays = obj.int("plays"),
-            uniqueSongs = obj.int("unique_songs"),
-            uniqueArtists = obj.int("unique_artists"),
-            uniqueAlbums = obj.int("unique_albums"),
-            daily = obj.array("daily").mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val day = o.string("day") ?: return@mapNotNull null
-                day to o.long("ms")
-            },
-            hourly = obj.array("hourly").mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val hour = (o["hour"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
-                hour to o.long("ms")
-            },
-            byDevice = obj.array("by_device").mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val device = o.string("device") ?: return@mapNotNull null
-                device to o.long("ms")
-            },
-        )
+        return mapCloudSummary(obj)
     }
 
     override suspend fun top(
@@ -230,18 +209,7 @@ class CloudRecapDataSource(private val cloud: MimusicCloud) : RecapDataSource {
             offset = offset,
             excludeVideos = hideVideos,
         ) ?: throw IOException("stats_top unavailable")
-        return array.mapNotNull { el ->
-            val o = el as? JsonObject ?: return@mapNotNull null
-            val key = o.string("key") ?: return@mapNotNull null
-            RecapTopItem(
-                key = key,
-                title = o.string("title"),
-                subtitle = o.string("subtitle"),
-                thumbnailUrl = o.string("thumbnail_url"),
-                playMs = o.long("play_ms"),
-                plays = o.int("plays"),
-            )
-        }
+        return mapCloudTop(array)
     }
 
     override suspend fun bounds(): RecapBounds? {
@@ -287,3 +255,42 @@ private fun JsonObject.long(name: String): Long = (this[name] as? JsonPrimitive)
 private fun JsonObject.int(name: String): Int = (this[name] as? JsonPrimitive)?.intOrNull ?: 0
 
 private fun JsonObject.array(name: String): List<JsonElement> = (this[name] as? JsonArray).orEmpty()
+
+internal fun mapCloudSummary(obj: JsonObject) = RecapSummary(
+    totalPlayTimeMs = obj.long("total_ms"),
+    plays = obj.int("plays"),
+    uniqueSongs = obj.int("unique_songs"),
+    uniqueArtists = obj.int("unique_artists"),
+    uniqueAlbums = obj.int("unique_albums"),
+    daily = obj.array("daily").mapNotNull { el ->
+        val o = el as? JsonObject ?: return@mapNotNull null
+        val day = o.string("day") ?: return@mapNotNull null
+        day to o.long("ms")
+    },
+    hourly = obj.array("hourly").mapNotNull { el ->
+        val o = el as? JsonObject ?: return@mapNotNull null
+        val hour = (o["hour"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+        hour to o.long("ms")
+    },
+    byDevice = obj.array("by_device").mapNotNull { el ->
+        val o = el as? JsonObject ?: return@mapNotNull null
+        val device = o.string("device") ?: return@mapNotNull null
+        device to o.long("ms")
+    },
+)
+
+internal fun mapCloudTop(array: JsonArray) = array.mapNotNull { el ->
+    val o = el as? JsonObject ?: return@mapNotNull null
+    val key = o.string("key") ?: return@mapNotNull null
+    RecapTopItem(
+        key = key,
+        title = o.string("title"),
+        subtitle = o.string("subtitle"),
+        thumbnailUrl = o.string("thumbnail_url"),
+        playMs = o.long("play_ms"),
+        plays = o.int("plays"),
+        devices = (o["devices"] as? JsonObject).orEmpty().mapValues { (_, value) ->
+            (value as? JsonPrimitive)?.longOrNull ?: 0L
+        },
+    )
+}

@@ -298,4 +298,10 @@
     <string name="offline_artwork_status">%1$d listas, %2$d pendientes</string>
     <string name="clear_offline_artwork">Eliminar portadas sin conexión</string>
     <string name="clear_offline_artwork_dialog">Se eliminarán portadas remotas y se desactivará descarga automática. Portadas personalizadas permanecerán.</string>
+    <string name="stats_device_all">Todos</string>
+    <string name="stats_device_phone">Cel</string>
+    <string name="stats_device_desktop">Laptop</string>
+    <string name="stats_device_tv">TV</string>
+    <string name="stats_device_total">%1$d min · %2$d canciones</string>
+    <string name="stats_device_share">%1$s %2$d%%</string>
 </resources>

@@ -65,4 +65,5 @@ data class RecapTopItem(
     val thumbnailUrl: String?,
     val playMs: Long,
     val plays: Int,
+    val devices: Map<String, Long> = emptyMap(),
 )

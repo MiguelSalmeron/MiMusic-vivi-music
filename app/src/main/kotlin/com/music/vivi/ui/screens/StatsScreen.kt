@@ -6,6 +6,8 @@
 package com.music.vivi.ui.screens
 
 import android.text.format.DateFormat
+import com.music.vivi.ui.screens.stats.percent
+import com.music.vivi.ui.screens.stats.rankFor
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -138,11 +140,11 @@ fun StatsScreen(
     val firstEvent by viewModel.firstEvent.collectAsStateWithLifecycle()
     val currentDate = remember { LocalDateTime.now() }
 
-    val totalPlayTime by viewModel.totalPlayTime.collectAsStateWithLifecycle()
+    val localTotalPlayTime by viewModel.totalPlayTime.collectAsStateWithLifecycle()
     val allTimePlayTime by viewModel.allTimePlayTime.collectAsStateWithLifecycle()
-    val uniqueSongsCount by viewModel.uniqueSongsCount.collectAsStateWithLifecycle()
-    val uniqueArtistsCount by viewModel.uniqueArtistsCount.collectAsStateWithLifecycle()
-    val uniqueAlbumsCount by viewModel.uniqueAlbumsCount.collectAsStateWithLifecycle()
+    val localUniqueSongsCount by viewModel.uniqueSongsCount.collectAsStateWithLifecycle()
+    val localUniqueArtistsCount by viewModel.uniqueArtistsCount.collectAsStateWithLifecycle()
+    val localUniqueAlbumsCount by viewModel.uniqueAlbumsCount.collectAsStateWithLifecycle()
     val listenerProfileState by viewModel.listenerProfileState.collectAsStateWithLifecycle()
 
     var showHistorySheet by remember { mutableStateOf(false) }
@@ -233,6 +235,14 @@ fun StatsScreen(
             else -> ""
         }
     }
+    val deviceStats by viewModel.deviceStats.collectAsStateWithLifecycle()
+    val cloud = deviceStats
+    val summary = cloud?.summary
+    val totalPlayTime = summary?.totalPlayTimeMs ?: localTotalPlayTime
+    val uniqueSongsCount = summary?.uniqueSongs ?: localUniqueSongsCount
+    val uniqueArtistsCount = summary?.uniqueArtists ?: localUniqueArtistsCount
+    val uniqueAlbumsCount = summary?.uniqueAlbums ?: localUniqueAlbumsCount
+    var device by remember(selectedOption, indexChips, cloud != null) { mutableStateOf<String?>(null) }
     val figure = listeningFigure(totalPlayTime)
     val figureUnit = stringResource(
         if (figure.unit == ListeningUnit.HOURS) R.string.stats_share_hours else R.string.stats_share_minutes,
@@ -242,14 +252,16 @@ fun StatsScreen(
     } else {
         null
     }
-    val topSong = mostPlayedSongsStats.firstOrNull()
-    val topArtist = mostPlayedArtists.firstOrNull()
+    val topSong = mostPlayedSongsStats.firstOrNull().takeIf { cloud == null }
+    val topArtist = mostPlayedArtists.firstOrNull().takeIf { cloud == null }
+    val cloudSong = cloud?.songs?.firstOrNull()
+    val cloudArtist = cloud?.artists?.firstOrNull()
     val countsLabel = listOf(
         uniqueSongsCount to stringResource(R.string.songs),
         uniqueArtistsCount to stringResource(R.string.artists),
         uniqueAlbumsCount to stringResource(R.string.albums),
     ).joinToString("  ·  ") { (count, label) -> "$count $label" }
-    val hasActivity = totalPlayTime > 0L || mostPlayedSongsStats.isNotEmpty()
+    val hasActivity = totalPlayTime > 0L || (cloud == null && mostPlayedSongsStats.isNotEmpty())
     val songDetail = topSong?.let { song ->
         listOf(
             pluralStringResource(R.plurals.n_time, song.songCountListened, song.songCountListened),
@@ -298,14 +310,16 @@ fun StatsScreen(
         artistsLabel = stringResource(R.string.artists),
         albumsCount = uniqueAlbumsCount.toString(),
         albumsLabel = stringResource(R.string.albums),
-        songTitle = topSong?.title,
-        songArtist = topSong?.artistName,
-        songDetail = songDetail,
-        songArtUrl = topSong?.thumbnailUrl,
-        artistName = topArtist?.artist?.name,
-        artistDetail = artistDetail,
-        artistArtUrl = topArtist?.artist?.thumbnailUrl,
-        lineup = mostPlayedSongsStats.take(5).map { song ->
+        songTitle = cloudSong?.title ?: cloudSong?.key ?: topSong?.title,
+        songArtist = cloudSong?.subtitle ?: topSong?.artistName,
+        songDetail = cloudSong?.let { makeTimeString(it.playMs) } ?: songDetail,
+        songArtUrl = cloudSong?.thumbnailUrl ?: topSong?.thumbnailUrl,
+        artistName = cloudArtist?.title ?: cloudArtist?.key ?: topArtist?.artist?.name,
+        artistDetail = cloudArtist?.let { makeTimeString(it.playMs) } ?: artistDetail,
+        artistArtUrl = cloudArtist?.thumbnailUrl ?: topArtist?.artist?.thumbnailUrl,
+        lineup = cloud?.songs?.take(5)?.map {
+            StatsShareLine(it.title ?: it.key, it.subtitle.orEmpty(), it.thumbnailUrl)
+        } ?: mostPlayedSongsStats.take(5).map { song ->
             StatsShareLine(
                 title = song.title,
                 detail = song.artistName.orEmpty(),
@@ -323,8 +337,8 @@ fun StatsScreen(
     val canShare = shareDesigns(
         hasListening = totalPlayTime > 0L,
         hasProfile = profileUi != null,
-        hasSong = topSong != null,
-        hasArtist = topArtist != null,
+        hasSong = shareModel.songTitle != null,
+        hasArtist = shareModel.artistName != null,
         lineupCount = shareModel.lineup.size,
     ).isNotEmpty()
 
@@ -401,7 +415,7 @@ fun StatsScreen(
                     figureExtra = figureExtra,
                     countsLabel = if (hasActivity) countsLabel else "",
                     emptyLabel = if (hasActivity) null else stringResource(R.string.stats_empty_period),
-                    coverUrl = topSong?.thumbnailUrl ?: topArtist?.artist?.thumbnailUrl,
+                    coverUrl = shareModel.songArtUrl ?: shareModel.artistArtUrl,
                     onShare = if (canShare) {
                         {
                             initialShareDesign = StatsShareDesign.TIME
@@ -412,6 +426,31 @@ fun StatsScreen(
                     },
                     modifier = Modifier.animateItem(),
                 )
+            }
+            if (summary != null) {
+                item(key = "device_shares") {
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        Text(
+                            stringResource(R.string.stats_device_total, summary.totalPlayTimeMs / 60_000, summary.uniqueSongs),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                "phone" to R.string.stats_device_phone,
+                                "desktop" to R.string.stats_device_desktop,
+                                "tv" to R.string.stats_device_tv,
+                            ).forEach { (key, label) ->
+                                Text(
+                                    stringResource(R.string.stats_device_share, stringResource(label), summary.percent(key)),
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    }
+                }
             }
             if (profileUi != null) {
                 item(key = "stats_profile") {
@@ -457,7 +496,49 @@ fun StatsScreen(
                         selected = rank,
                         onSelect = { rank = it },
                     )
-                    when (rank) {
+                    if (cloud != null && (rank == StatsRank.SONGS || rank == StatsRank.ARTISTS)) {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                null to R.string.stats_device_all,
+                                "phone" to R.string.stats_device_phone,
+                                "desktop" to R.string.stats_device_desktop,
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = device == key,
+                                    onClick = { device = key },
+                                    label = { Text(stringResource(label)) },
+                                )
+                            }
+                        }
+                        val songs = rank == StatsRank.SONGS
+                        val rows = remember(cloud, songs, device) {
+                            (if (songs) cloud.songs else cloud.artists).rankFor(device)
+                        }
+                        if (rows.isEmpty()) EmptyRankText()
+                        rows.take(if (rankExpanded) 20 else 5).forEachIndexed { index, row ->
+                            RankRow(
+                                position = index + 1,
+                                title = row.title ?: row.key,
+                                subtitle = listOfNotNull(row.subtitle.takeIf { songs }, makeTimeString(row.playMs))
+                                    .joinToString(" · "),
+                                thumbnailUrl = row.thumbnailUrl,
+                                placeholder = if (songs) R.drawable.music_note else R.drawable.artist,
+                                highlighted = songs && row.key == mediaMetadata?.id,
+                                onClick = {
+                                    when {
+                                        songs && row.key == mediaMetadata?.id -> playerConnection.togglePlayPause()
+                                        songs -> playerConnection.playQueue(YouTubeQueue(WatchEndpoint(row.key)))
+                                        row.key.startsWith("UC") -> navController.navigate("artist/${android.net.Uri.encode(row.key)}")
+                                        else -> navController.navigate("search/${android.net.Uri.encode(row.title ?: row.key)}")
+                                    }
+                                },
+                            )
+                        }
+                        RankExpandButton(total = rows.size, expanded = rankExpanded, onToggle = { rankExpanded = !rankExpanded })
+                    } else when (rank) {
                         StatsRank.SONGS -> {
                             if (mostPlayedSongsStats.isEmpty()) {
                                 EmptyRankText()
