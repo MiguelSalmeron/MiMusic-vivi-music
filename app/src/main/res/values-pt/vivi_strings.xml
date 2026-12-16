@@ -206,6 +206,8 @@
     <string name="settings_section_player_content">Reprodutor &amp; Conteúdo</string>
     <string name="settings_section_storage">Armazenamento &amp; Dados</string>
     <string name="settings_section_system">Sistema &amp; Sobre</string>
+    <string name="updater">Atualizador</string>
+    <string name="check_for_updates">Procurar por atualizações automaticamente</string>
     <string name="update_notifications">Habilitar notificações de atualizações</string>
     <string name="google_cast">Google Cast</string>
     <string name="album_art_for">Arte do álbum para %s</string>

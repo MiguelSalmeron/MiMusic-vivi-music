@@ -205,6 +205,8 @@
     <string name="uploaded_playlist">Enviada</string>
     <string name="filter_uploaded">Enviado</string>
     <string name="show_uploaded_playlist">Mostrar listas \"Enviadas\"</string>
+    <string name="updater">Atualizador</string>
+    <string name="check_for_updates">Conferir se há atualizações automaticamente</string>
     <string name="lyrics_romanize_macedonian">Romanizar letras em Macedônio</string>
     <string name="update_notifications">Ativar notificações de atualizações</string>
     <string name="discord_use_details">Usar detalhes ao invés do estado</string>

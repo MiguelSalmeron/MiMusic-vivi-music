@@ -200,6 +200,8 @@
     <string name="remove_custom_image">移除自定義圖片</string>
     <string name="discord_use_details">使用詳細內容而非狀態</string>
     <string name="discord_use_details_description">強化顯示曲名而非作曲家</string>
+    <string name="updater">更新器</string>
+    <string name="check_for_updates">自動檢查更新</string>
     <string name="update_notifications">開啟更新通知</string>
     <string name="audio_offload">啟動音訊卸載</string>
     <string name="audio_offload_description">使用卸載音訊路徑進行播放。停用此功能可能會增加耗電量，但若遇到音訊播放或後處理問題，建議將其關閉</string>

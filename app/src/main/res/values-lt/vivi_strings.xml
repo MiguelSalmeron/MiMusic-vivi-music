@@ -141,6 +141,8 @@
     <string name="proxy_password">Proxy slaptažodis</string>
     <string name="enable_authentication">Įjungti autentifikavimą</string>
     <string name="eq_disabled">Išjungtas</string>
+    <string name="check_for_updates">Automatiškai tikrinti, ar yra atnaujinimų</string>
+    <string name="updater">Atnaujinimas</string>
     <string name="username">Vartotojo vardas</string>
     <string name="password">Slaptažodis</string>
     <string name="lastfm_integration">Last.fm integracija</string>

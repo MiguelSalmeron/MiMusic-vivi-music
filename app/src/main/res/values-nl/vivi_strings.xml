@@ -175,6 +175,8 @@
     <string name="remove_custom_image">Verwijder aangepaste afbeelding</string>
     <string name="show_uploaded_playlist">\"Geupload\" tonen</string>
     <string name="lyrics_romanize_macedonian">Macedonisch romaniseren</string>
+    <string name="updater">Updateprogramma</string>
+    <string name="check_for_updates">Automatisch voor updates controleren</string>
     <string name="update_notifications">Update meldingen aanzetten</string>
     <string name="integrations">Integraties</string>
     <string name="username">Gebruikersnaam</string>

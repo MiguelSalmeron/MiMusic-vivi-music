@@ -257,6 +257,8 @@
     <string name="choose_from_library">Izberi iz knjižnice</string>
     <string name="remove_custom_image">Odstrani naslovnico po meri</string>
     <string name="lyrics_romanize_macedonian">Romaniziraj makedonska besedila</string>
+    <string name="updater">Posodobitve</string>
+    <string name="check_for_updates">Samodejno preverjanje posodobitev</string>
     <string name="update_notifications">Omogoči obvestila o posodobitvah</string>
     <string name="hide_video_songs">Skrij videospote</string>
     <string name="google_cast">Google Cast</string>

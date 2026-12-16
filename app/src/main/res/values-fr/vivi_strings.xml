@@ -361,6 +361,8 @@
     <string name="settings_section_system">Système &amp; À propos</string>
 
     <!-- Updater -->
+    <string name="updater">Mise à jour</string>
+    <string name="check_for_updates">Rechercher automatiquement les mises à jour</string>
 
     <!-- Offload -->
     <string name="audio_offload">Activer le déchargement</string>
@@ -909,7 +911,12 @@ est irréversible.
     <string name="feat_github_desc">Projet open source</string>
 
     <string name="join_telegram">Rejoignez notre chaîne Telegram</string>
+    <string name="welcome_update_check">Rester</string>
+    <string name="welcome_update_status">Mise à jour</string>
+    <string name="welcome_update_intro">Pour vous garantir les dernières fonctionnalités et les dernières améliorations en matière de sécurité.</string>
+    <string name="welcome_checking_updates">Recherche de mises à jour…</string>
     <string name="welcome_up_to_date">Vivi Music est à jour !</string>
+    <string name="welcome_update_available">Une nouvelle version est disponible : %s</string>
     <string name="welcome_everything_ready">Tout est désormais à jour</string>
     <string name="commits_title">Commits</string>
     <string name="error_loading_commits">Impossible de charger les commits car vous ne m\'avez pas payé !</string>

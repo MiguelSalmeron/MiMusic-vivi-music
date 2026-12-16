@@ -387,6 +387,8 @@
     <string name="settings_section_system">System &amp; About</string>
 
     <!-- Updater -->
+    <string name="updater">Updater</string>
+    <string name="check_for_updates">Automatically check for updates</string>
 
     <!-- Offload -->
     <string name="audio_offload">Enable offload</string>
@@ -974,7 +976,12 @@
     <string name="feat_github_desc">Open source project</string>
 
     <string name="join_telegram">Join our Telegram channel</string>
+    <string name="welcome_update_check">Stay</string>
+    <string name="welcome_update_status">Updated</string>
+    <string name="welcome_update_intro">Ensuring you have the latest features and security improvements.</string>
+    <string name="welcome_checking_updates">Checking for updates…</string>
     <string name="welcome_up_to_date">ViviMusic is up to date!</string>
+    <string name="welcome_update_available">New version is available: %s</string>
     <string name="welcome_everything_ready">Everything is now up to date</string>
     <string name="commits_title">Commits</string>
     <string name="error_loading_commits">Failed to load commits becoz you didnt pay me ?</string>
@@ -1112,6 +1119,7 @@
     <string name="account_settings_desc_appearance">Customize your app theme and UI layout</string>
     <string name="account_settings_desc_data">Control your downloads and cache usage</string>
     <string name="account_settings_desc_about">Version information and legal details</string>
+    <string name="action_view_update">View</string>
     <string name="new_version_found">New version found</string>
     <!-- Recap multi-period -->
     <string name="recap_continuous_guidance">Recaps are based on calendar weeks and months.</string>

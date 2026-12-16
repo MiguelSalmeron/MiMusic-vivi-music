@@ -210,6 +210,8 @@
     <string name="show_uploaded_playlist">Pokaż playlistę \"Przesłane\"</string>
     <string name="discord_use_details">Używaj detali zamiast stanu</string>
     <string name="discord_use_details_description">Pokaż wyraźnie nazwy utworów zamiast artystów</string>
+    <string name="updater">Aktualizacje</string>
+    <string name="check_for_updates">Automatycznie sprawdzaj dostępność aktualizacji</string>
     <string name="update_notifications">Włącz powiadomienia o aktualizacjach</string>
     <string name="lyrics_romanize_macedonian">Romanizuj macedońskie teksty</string>
     <string name="integrations">Integracje</string>

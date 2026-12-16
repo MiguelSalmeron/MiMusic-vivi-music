@@ -205,6 +205,8 @@
     <string name="uploaded_playlist">Încărcate</string>
     <string name="filter_uploaded">Încărcate</string>
     <string name="show_uploaded_playlist">Arată playlistul \"Încărcate\"</string>
+    <string name="updater">Actualizator</string>
+    <string name="check_for_updates">Verifică automat pentru actualizări</string>
     <string name="lyrics_romanize_macedonian">Romanizează versurile în macedoniană</string>
     <string name="discord_use_details">Utilizează detalii în loc de stare</string>
     <string name="discord_use_details_description">Arată titlul melodiei în loc de numele artistului</string>

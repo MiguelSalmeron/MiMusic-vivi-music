@@ -316,6 +316,8 @@
     <string name="settings_section_system">Sistem ve Hakkında</string>
 
     <!-- Updater -->
+    <string name="updater">Güncelleyici</string>
+    <string name="check_for_updates">Güncellemeleri otomatik olarak kontrol et</string>
 
     <!-- Offload -->
     <string name="audio_offload">Offload\'u etkinleştir</string>
