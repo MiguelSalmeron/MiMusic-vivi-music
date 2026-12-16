@@ -68,6 +68,8 @@ internal fun StoryProgressBar(
     isPaused: Boolean,
     onAdvance: () -> Unit,
     modifier: Modifier = Modifier,
+    trackColor: Color = Color.White.copy(alpha = 0.26f),
+    fillColor: Color = Color.White,
 ) {
     val reduceMotion = LocalReduceMotion.current
     val progress = remember(page) { Animatable(0f) }
@@ -99,11 +101,11 @@ internal fun StoryProgressBar(
                 timed -> progress.value
                 else -> 1f
             }
-            drawRoundRect(Color.White.copy(alpha = 0.26f), position, Size(segmentWidth, size.height), radius)
+            drawRoundRect(trackColor, position, Size(segmentWidth, size.height), radius)
             if (fill > 0f) {
                 val width = segmentWidth * fill
                 drawRoundRect(
-                    Color.White,
+                    fillColor,
                     position,
                     Size(width, size.height),
                     CornerRadius(minOf(width, size.height) / 2),
@@ -125,6 +127,10 @@ internal fun StoryTopHeader(
     onToggleAudio: (() -> Unit)?,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    contentColor: Color = Color.White,
+    badgeBackground: Color = Color.White.copy(alpha = 0.14f),
+    badgeTextColor: Color = Color.White.copy(alpha = 0.82f),
+    showPeriodLabel: Boolean = true,
 ) {
     val chromeAlpha by animateFloatAsState(
         targetValue = if (isHolding) 0f else 1f,
@@ -137,22 +143,22 @@ internal fun StoryTopHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            if (periodLabel.isNotEmpty()) {
+            if (showPeriodLabel && periodLabel.isNotEmpty()) {
                 Text(
                     text = stringResource(
                         if (isWrapped) R.string.recap_hub_wrapped else R.string.recap_story_recap,
                     ).uppercase(Locale.getDefault()),
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.14f))
+                        .background(badgeBackground)
                         .padding(horizontal = 7.dp, vertical = 1.dp),
-                    color = Color.White.copy(alpha = 0.82f),
+                    color = badgeTextColor,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     text = periodLabel,
-                    color = Color.White,
+                    color = contentColor,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
@@ -169,7 +175,7 @@ internal fun StoryTopHeader(
                 if (isSharing) {
                     val description = stringResource(R.string.recap_share_preparing)
                     CircularProgressIndicator(
-                        color = Color.White,
+                        color = contentColor,
                         modifier = Modifier.size(20.dp).semantics { contentDescription = description },
                         strokeWidth = 2.dp,
                     )
@@ -177,7 +183,7 @@ internal fun StoryTopHeader(
                     Icon(
                         imageVector = Icons.Rounded.IosShare,
                         contentDescription = stringResource(R.string.recap_share_slide),
-                        tint = Color.White,
+                        tint = contentColor,
                     )
                 }
             }
@@ -191,7 +197,7 @@ internal fun StoryTopHeader(
                 Icon(
                     painter = painterResource(if (isMuted) R.drawable.volume_off else R.drawable.volume_up),
                     contentDescription = stringResource(if (isMuted) R.string.recap_unmute else R.string.recap_mute),
-                    tint = Color.White,
+                    tint = contentColor,
                 )
             }
         }
@@ -199,7 +205,7 @@ internal fun StoryTopHeader(
             Icon(
                 painter = painterResource(R.drawable.close),
                 contentDescription = stringResource(R.string.recap_close),
-                tint = Color.White,
+                tint = contentColor,
             )
         }
     }
@@ -211,6 +217,7 @@ internal fun StoryTapOverlay(
     onNext: (() -> Unit)?,
     onHoldChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    tapAnywhereToAdvance: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val goPrevious by rememberUpdatedState(onPrevious)
@@ -258,7 +265,7 @@ internal fun StoryTapOverlay(
                             up.consume()
                             action()
                         }
-                        down.position.x > size.width * 0.72f -> goNext?.let { action ->
+                        tapAnywhereToAdvance || down.position.x > size.width * 0.72f -> goNext?.let { action ->
                             up.consume()
                             action()
                         }
