@@ -6,10 +6,10 @@
 package com.music.vivi.constants
 
 import com.music.vivi.ui.screens.OptionStats
+import java.time.DayOfWeek
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.temporal.TemporalAdjusters
-import java.time.temporal.WeekFields
 import java.util.Locale
 
 enum class StatPeriod {
@@ -65,13 +65,13 @@ enum class StatPeriod {
 fun statToPeriod(
     selection: OptionStats,
     test: Int,
-    locale: Locale = Locale.getDefault(),
+    @Suppress("UNUSED_PARAMETER") locale: Locale = Locale.getDefault(),
     now: LocalDateTime = LocalDateTime.now(),
 ): Long =
     when (selection) {
         OptionStats.WEEKS -> {
-            val firstDay = WeekFields.of(locale).firstDayOfWeek
-            val currentWeekStart = now.toLocalDate().with(TemporalAdjusters.previousOrSame(firstDay))
+            // Always Monday — independent of locale / WeekFields.
+            val currentWeekStart = now.toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
             val targetWeekStart = currentWeekStart.minusWeeks(test.toLong())
             targetWeekStart.atStartOfDay()
                 .toInstant(ZoneOffset.UTC)
