@@ -7,9 +7,13 @@ package com.music.vivi.ui.screens.wrapped
 
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.content.Context
 import android.content.pm.ActivityInfo
+import android.provider.Settings
 import android.view.WindowManager
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +43,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -47,7 +53,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -59,32 +64,24 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import com.music.vivi.LocalPlayerConnection
 import com.music.vivi.R
+import com.music.vivi.constants.AccountNameKey
+import com.music.vivi.ui.screens.wrapped.codice.CodiceAssetStore
+import com.music.vivi.ui.screens.wrapped.codice.CodiceCanvasPainter
+import com.music.vivi.ui.screens.wrapped.codice.CodiceCardBinder
+import com.music.vivi.ui.screens.wrapped.codice.CodiceCardSlug
+import com.music.vivi.ui.screens.wrapped.codice.CodiceCardView
+import com.music.vivi.ui.screens.wrapped.codice.CodiceShareExporter
+import com.music.vivi.ui.screens.wrapped.codice.CodiceThemeResolver
 import com.music.vivi.ui.screens.wrapped.components.LocalReduceMotion
 import com.music.vivi.ui.screens.wrapped.components.StoryProgressBar
 import com.music.vivi.ui.screens.wrapped.components.StoryTapOverlay
 import com.music.vivi.ui.screens.wrapped.components.StoryTopHeader
-import com.music.vivi.ui.screens.wrapped.components.WrappedBackground
-import com.music.vivi.ui.screens.wrapped.pages.ComparisonPage
-import com.music.vivi.ui.screens.wrapped.pages.ConclusionPage
-import com.music.vivi.ui.screens.wrapped.pages.ListenerProfilePage
-import com.music.vivi.ui.screens.wrapped.pages.PlaylistPage
-import com.music.vivi.ui.screens.wrapped.pages.RecapMinutesPage
-import com.music.vivi.ui.screens.wrapped.pages.SurpriseFactPage
-import com.music.vivi.ui.screens.wrapped.pages.TopPlaylistPage
-import com.music.vivi.ui.screens.wrapped.pages.WrappedIntro
-import com.music.vivi.ui.screens.wrapped.pages.WrappedTop5AlbumsScreen
-import com.music.vivi.ui.screens.wrapped.pages.WrappedTop5ArtistsScreen
-import com.music.vivi.ui.screens.wrapped.pages.WrappedTop5SongsScreen
-import com.music.vivi.ui.screens.wrapped.pages.WrappedTopAlbumScreen
-import com.music.vivi.ui.screens.wrapped.pages.WrappedTopArtistScreen
-import com.music.vivi.ui.screens.wrapped.pages.WrappedTopSongScreen
-import com.music.vivi.ui.screens.wrapped.pages.WrappedTotalAlbumsScreen
-import com.music.vivi.ui.screens.wrapped.pages.WrappedTotalArtistsScreen
-import com.music.vivi.ui.screens.wrapped.pages.WrappedTotalSongsScreen
 import com.music.vivi.ui.theme.OutfitFontFamily
 import com.music.vivi.ui.theme.getTypography
 import com.music.vivi.ui.utils.shareBitmapAsPng
 import com.music.vivi.utils.isTv
+import com.music.vivi.utils.rememberPreference
+import com.music.vivi.viewmodels.HomeViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -93,6 +90,14 @@ import timber.log.Timber
 import kotlin.math.absoluteValue
 
 private val storyTypography = getTypography(brandFont = OutfitFontFamily, plainFont = OutfitFontFamily)
+
+private fun isSystemReduceMotionEnabled(context: Context): Boolean {
+    if (!ValueAnimator.areAnimatorsEnabled()) return true
+    val scale = runCatching {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    }.getOrDefault(1f)
+    return scale == 0f
+}
 
 @Composable
 fun WrappedScreen(periodKey: String, navController: NavController) {
@@ -120,7 +125,17 @@ fun WrappedScreen(periodKey: String, navController: NavController) {
         mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
     var mainPlayerWasPlaying by remember { mutableStateOf(false) }
-    val reduceMotion = remember(lifecycleResumed) { !ValueAnimator.areAnimatorsEnabled() }
+    val reduceMotion = remember(lifecycleResumed, context) { isSystemReduceMotionEnabled(context) }
+
+    val (accountNamePref, _) = rememberPreference(AccountNameKey, "")
+    val activityHomeViewModel: HomeViewModel? = (activity as? ComponentActivity)?.let { hiltViewModel(it) }
+    val accountImageUrl by (activityHomeViewModel?.accountImageUrl ?: remember {
+        kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    }).collectAsStateWithLifecycle()
+    val homeAccountName by (activityHomeViewModel?.accountName ?: remember {
+        kotlinx.coroutines.flow.MutableStateFlow("")
+    }).collectAsStateWithLifecycle()
+    val resolvedUserName = homeAccountName.takeIf { it.isNotBlank() } ?: accountNamePref.takeIf { it.isNotBlank() }
 
     fun pauseMainPlayer() {
         if (playerConnection?.isPlaying?.value == true) {
@@ -142,6 +157,10 @@ fun WrappedScreen(periodKey: String, navController: NavController) {
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val insetsController = window?.let { WindowCompat.getInsetsController(it, view) }
         val systemBars = WindowInsetsCompat.Type.systemBars()
+        val prevLightStatus = insetsController?.isAppearanceLightStatusBars
+        val prevLightNav = insetsController?.isAppearanceLightNavigationBars
+        insetsController?.isAppearanceLightStatusBars = true
+        insetsController?.isAppearanceLightNavigationBars = true
         insetsController?.hide(systemBars)
 
         val observer = LifecycleEventObserver { _, event ->
@@ -158,6 +177,8 @@ fun WrappedScreen(periodKey: String, navController: NavController) {
 
         onDispose {
             if (!wasKeepingScreenOn) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (prevLightStatus != null) insetsController.isAppearanceLightStatusBars = prevLightStatus
+            if (prevLightNav != null) insetsController.isAppearanceLightNavigationBars = prevLightNav
             insetsController?.show(systemBars)
             lifecycle.removeObserver(observer)
             audioService.release()
@@ -186,6 +207,8 @@ fun WrappedScreen(periodKey: String, navController: NavController) {
                 audioService = audioService,
                 navController = navController,
                 isForeground = lifecycleResumed && windowInfo.isWindowFocused,
+                userName = resolvedUserName,
+                userAvatarUrl = accountImageUrl,
                 onUnmute = ::pauseMainPlayer,
                 onMute = ::restoreMainPlayer,
             )
@@ -200,6 +223,8 @@ private fun WrappedScreenContent(
     audioService: WrappedAudioService,
     navController: NavController,
     isForeground: Boolean,
+    userName: String?,
+    userAvatarUrl: String?,
     onUnmute: () -> Unit,
     onMute: () -> Unit,
 ) {
@@ -213,45 +238,63 @@ private fun WrappedScreenContent(
     val resumePage by viewModel.resumePage.collectAsStateWithLifecycle()
     val isMuted by audioService.isMuted.collectAsStateWithLifecycle()
 
+    val store = remember(context) { CodiceAssetStore.get(context) }
+    val tokens = remember(store) { store.tokens() }
+    val codicePeriodKey = remember(period) { CodiceThemeResolver.resolvePeriodKey(period) }
+    val inkColor = remember(tokens, codicePeriodKey) {
+        Color(CodiceThemeResolver.resolveColorArgb("ink", codicePeriodKey, tokens))
+    }
+    val sepiaColor = remember(tokens, codicePeriodKey) {
+        Color(CodiceThemeResolver.resolveColorArgb("sepia", codicePeriodKey, tokens))
+    }
+    val accentColor = remember(tokens, codicePeriodKey) {
+        Color(CodiceThemeResolver.resolveAccentArgb(codicePeriodKey, tokens))
+    }
+
     val ready = openYear == null && state.isDataReady && state.period?.key == period?.key
-    val slides = if (ready) state.slides else emptyList()
-    val pagerState = rememberPagerState(pageCount = { slides.size.coerceAtLeast(1) })
+    val cards = remember(ready, state, tokens, userName, userAvatarUrl) {
+        if (ready && state.belowThreshold == null) {
+            CodiceCardBinder.buildDeck(context, state, tokens, userName, userAvatarUrl)
+        } else {
+            emptyList()
+        }
+    }
+    val pagerState = rememberPagerState(pageCount = { cards.size.coerceAtLeast(1) })
     var resumeApplied by rememberSaveable { mutableStateOf(false) }
     var isHolding by remember { mutableStateOf(false) }
     var isSharing by remember { mutableStateOf(false) }
     var isClosing by remember { mutableStateOf(false) }
-    val page = pagerState.settledPage.coerceIn(0, slides.lastIndex.coerceAtLeast(0))
-    val activeSlide = slides.getOrNull(page)?.takeIf { resumeApplied }
+    val page = pagerState.settledPage.coerceIn(0, cards.lastIndex.coerceAtLeast(0))
+    val activeCard = cards.getOrNull(page)?.takeIf { resumeApplied }
     val audioPaused = !isForeground || isHolding || isSharing || isClosing ||
-        pagerState.isScrollInProgress || activeSlide == null
-    val track = activeSlide?.let { state.trackMap[it] }
-    val coverUrl = activeSlide?.let { slideCoverUrl(it, state) }
+        pagerState.isScrollInProgress || activeCard == null
+    val track = activeCard?.let { state.trackMap[it.representativeSlide] }
     val periodLabel = period?.label(context).orEmpty()
     val shareError = stringResource(R.string.recap_share_failed)
 
-    LaunchedEffect(resumePage, slides.size) {
+    LaunchedEffect(resumePage, cards.size) {
         val target = resumePage ?: return@LaunchedEffect
-        if (!resumeApplied && slides.isNotEmpty()) {
-            val resumablePage = target.takeIf { it in 0 until slides.lastIndex } ?: 0
+        if (!resumeApplied && cards.isNotEmpty()) {
+            val resumablePage = target.takeIf { it in 0 until cards.lastIndex } ?: 0
             pagerState.scrollToPage(resumablePage)
             resumeApplied = true
         }
     }
-    LaunchedEffect(activeSlide, page, slides.size) {
-        if (activeSlide != null) viewModel.onPageChanged(page, slides.size)
+    LaunchedEffect(activeCard, page, cards.size) {
+        if (activeCard != null) viewModel.onPageChanged(page, cards.size)
     }
-    LaunchedEffect(isMuted, activeSlide != null) {
-        if (!isMuted && activeSlide != null) onUnmute()
+    LaunchedEffect(isMuted, activeCard != null) {
+        if (!isMuted && activeCard != null) onUnmute()
     }
     LaunchedEffect(audioPaused) {
         if (audioPaused) audioService.pause() else audioService.resume()
     }
-    LaunchedEffect(activeSlide, track) {
-        if (activeSlide != null) audioService.playTrack(track)
+    LaunchedEffect(activeCard, track) {
+        if (activeCard != null) audioService.playTrack(track)
     }
 
     fun moveToPage(target: Int) {
-        if (!resumeApplied || target !in slides.indices || pagerState.isScrollInProgress || isSharing || isClosing) return
+        if (!resumeApplied || target !in cards.indices || pagerState.isScrollInProgress || isSharing || isClosing) return
         scope.launch {
             if (reduceMotion) pagerState.scrollToPage(target) else pagerState.animateScrollToPage(target)
         }
@@ -261,22 +304,21 @@ private fun WrappedScreenContent(
         if (isClosing) return
         isClosing = true
         scope.launch {
-            if (activeSlide != null) viewModel.onClose(page, slides.size)
+            if (activeCard != null) viewModel.onClose(page, cards.size)
             navController.popBackStack()
         }
     }
 
-    fun shareSlide() {
-        val slide = activeSlide ?: return
+    fun shareCard() {
+        val card = activeCard ?: return
         if (isSharing || isClosing || pagerState.isScrollInProgress) return
-        val sharedState = state
         isSharing = true
         audioService.pause()
         scope.launch {
             try {
-                val bitmap = RecapShareRenderer.render(context, sharedState, slide)
+                val bitmap = CodiceShareExporter.render(context, card)
                 try {
-                    shareBitmapAsPng(context, bitmap, "recap-${slide.name.lowercase()}")
+                    shareBitmapAsPng(context, bitmap, "codice-${card.slug.slug}")
                 } finally {
                     bitmap.recycle()
                 }
@@ -286,7 +328,7 @@ private fun WrappedScreenContent(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Timber.tag("WrappedScreen").e(e, "Could not share recap slide")
+                Timber.tag("WrappedScreen").e(e, "Could not share Códice card")
                 launch { snackbar.showSnackbar(shareError) }
             } finally {
                 isSharing = false
@@ -297,18 +339,21 @@ private fun WrappedScreenContent(
     BackHandler(onBack = ::closeRecap)
 
     Box(Modifier.fillMaxSize()) {
-        WrappedBackground(coverUrl, Modifier.matchParentSize())
+        CodicePaperBackdrop(store, Modifier.matchParentSize())
+
         Column(Modifier.fillMaxSize().displayCutoutPadding()) {
-            if (slides.isNotEmpty()) {
+            if (cards.isNotEmpty()) {
                 StoryProgressBar(
                     page = page,
-                    pageCount = slides.size,
-                    durationMillis = when (activeSlide) {
-                        null, RecapSlideType.SUMMARY, RecapSlideType.PLAYLIST -> null
-                        else -> if (period?.isWrapped == true) 7_000 else 5_500
+                    pageCount = cards.size,
+                    durationMillis = when (activeCard?.slug) {
+                        null, CodiceCardSlug.CIERRE -> null
+                        else -> if (period?.isWrapped == true) 7_500 else 6_000
                     },
                     isPaused = audioPaused,
                     onAdvance = { moveToPage(page + 1) },
+                    trackColor = inkColor.copy(alpha = 0.22f),
+                    fillColor = accentColor,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                 )
             }
@@ -317,10 +362,10 @@ private fun WrappedScreenContent(
                 isWrapped = period?.isWrapped == true,
                 isHolding = isHolding,
                 isMuted = isMuted,
-                canShare = activeSlide != null,
+                canShare = activeCard != null,
                 isSharing = isSharing,
-                onShare = ::shareSlide,
-                onToggleAudio = if (activeSlide == null) null else {
+                onShare = ::shareCard,
+                onToggleAudio = if (activeCard == null) null else {
                     {
                         val wasMuted = isMuted
                         if (wasMuted) onUnmute()
@@ -329,6 +374,10 @@ private fun WrappedScreenContent(
                     }
                 },
                 onClose = ::closeRecap,
+                contentColor = inkColor,
+                badgeBackground = accentColor.copy(alpha = 0.14f),
+                badgeTextColor = accentColor,
+                showPeriodLabel = cards.isEmpty(),
                 modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp),
             )
 
@@ -339,7 +388,7 @@ private fun WrappedScreenContent(
                         else R.string.mimusic_local_only_banner,
                     ),
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.7f),
+                    color = sepiaColor,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 )
@@ -350,16 +399,22 @@ private fun WrappedScreenContent(
                 openYear != null -> StoryUnavailable(
                     title = stringResource(R.string.recap_story_year_open_title),
                     description = stringResource(R.string.recap_story_year_open_body, openYear.year + 1),
+                    titleColor = inkColor,
+                    bodyColor = sepiaColor,
+                    actionColor = accentColor,
                     onClose = ::closeRecap,
                 )
 
                 period == null -> StoryUnavailable(
                     title = stringResource(R.string.recap_story_unavailable),
+                    titleColor = inkColor,
+                    bodyColor = sepiaColor,
+                    actionColor = accentColor,
                     onClose = ::closeRecap,
                 )
 
                 !ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color.White)
+                    CircularProgressIndicator(color = accentColor)
                 }
 
                 belowThreshold != null -> StoryUnavailable(
@@ -369,49 +424,52 @@ private fun WrappedScreenContent(
                         belowThreshold.missingMinutes,
                         belowThreshold.missingSongs,
                     ),
+                    titleColor = inkColor,
+                    bodyColor = sepiaColor,
+                    actionColor = accentColor,
                     onClose = ::closeRecap,
                 )
 
-                slides.isEmpty() -> StoryUnavailable(
+                cards.isEmpty() -> StoryUnavailable(
                     title = stringResource(R.string.recap_story_unavailable),
+                    titleColor = inkColor,
+                    bodyColor = sepiaColor,
+                    actionColor = accentColor,
                     onClose = ::closeRecap,
                 )
 
                 else -> StoryTapOverlay(
                     onPrevious = if (page > 0 && !isSharing) ({ moveToPage(page - 1) }) else null,
-                    onNext = if (page < slides.lastIndex && !isSharing) ({ moveToPage(page + 1) }) else null,
+                    onNext = if (page < cards.lastIndex && !isSharing) ({ moveToPage(page + 1) }) else null,
                     onHoldChanged = { isHolding = it },
+                    tapAnywhereToAdvance = true,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 ) {
                     HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
                         userScrollEnabled = resumeApplied && !isSharing && !isClosing,
-                        key = { slides[it] },
+                        key = { "${cards[it].slug.slug}-${cards[it].cardIndex}" },
                     ) { index ->
                         Box(
                             modifier = Modifier.fillMaxSize().graphicsLayer {
                                 if (!resumeApplied) {
                                     alpha = 0f
                                 } else if (!reduceMotion) {
+                                    // page_turn from animations.json: horizontal slide + fade, no 3D deformation
                                     val offset = pagerState.getOffsetDistanceInPages(index).coerceIn(-1f, 1f)
                                     val distance = offset.absoluteValue
-                                    scaleX = 1f - 0.05f * distance
-                                    scaleY = scaleX
-                                    translationX = 14.dp.toPx() * offset
-                                    alpha = 1f - 0.15f * distance
+                                    translationX = -offset * size.width * 0.12f
+                                    alpha = (1f - 0.65f * distance).coerceIn(0f, 1f)
                                 }
                             },
                         ) {
-                            StoryPage(
-                                slide = slides[index],
-                                state = state,
-                                periodLabel = periodLabel,
+                            CodiceCardView(
+                                cardData = cards[index],
                                 isVisible = resumeApplied && index == page,
-                                onContinue = { moveToPage(index + 1) },
-                                onClose = ::closeRecap,
-                                onOpenArtist = { navController.navigate("artist/$it") },
-                                onOpenAlbum = { navController.navigate("album/$it") },
+                                reduceMotion = reduceMotion,
+                                onShareClick = ::shareCard,
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }
@@ -427,37 +485,12 @@ private fun WrappedScreenContent(
 }
 
 @Composable
-private fun StoryPage(
-    slide: RecapSlideType,
-    state: WrappedState,
-    periodLabel: String,
-    isVisible: Boolean,
-    onContinue: () -> Unit,
-    onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onOpenAlbum: (String) -> Unit,
-) {
-    when (slide) {
-        RecapSlideType.WELCOME -> WrappedIntro(periodLabel, isVisible, onContinue)
-        RecapSlideType.MINUTES -> {
-            val message = remember(state.totalMinutes) { WrappedRepository.getMessage(state.totalMinutes) }
-            RecapMinutesPage(message, state.totalMinutes, isVisible, onContinue)
+private fun CodicePaperBackdrop(store: CodiceAssetStore, modifier: Modifier = Modifier) {
+    val painter = remember(store) { CodiceCanvasPainter(store) }
+    Canvas(modifier = modifier) {
+        drawIntoCanvas { canvas ->
+            painter.drawTiledBackground(canvas.nativeCanvas, size.width, size.height)
         }
-        RecapSlideType.TOTAL_SONGS -> WrappedTotalSongsScreen(state.uniqueSongCount, isVisible)
-        RecapSlideType.TOP_SONG -> WrappedTopSongScreen(state.topSongs.firstOrNull(), isVisible)
-        RecapSlideType.TOP5_SONGS -> WrappedTop5SongsScreen(state.topSongs, isVisible)
-        RecapSlideType.TOTAL_ALBUMS -> WrappedTotalAlbumsScreen(state.totalAlbums, isVisible)
-        RecapSlideType.TOP_ALBUM -> WrappedTopAlbumScreen(state.topAlbum, isVisible)
-        RecapSlideType.TOP5_ALBUMS -> WrappedTop5AlbumsScreen(state.top5Albums, isVisible)
-        RecapSlideType.TOTAL_ARTISTS -> WrappedTotalArtistsScreen(state.uniqueArtistCount, isVisible)
-        RecapSlideType.TOP_ARTIST -> WrappedTopArtistScreen(state.topArtists.firstOrNull(), isVisible)
-        RecapSlideType.TOP5_ARTISTS -> WrappedTop5ArtistsScreen(state.topArtists, isVisible)
-        RecapSlideType.COMPARISON -> state.comparison?.let { ComparisonPage(it, isVisible) }
-        RecapSlideType.PROFILE -> state.listenerProfile?.let { ListenerProfilePage(it, isVisible) }
-        RecapSlideType.SURPRISE -> state.surpriseFact?.let { SurpriseFactPage(it, isVisible) }
-        RecapSlideType.TOP_PLAYLIST -> TopPlaylistPage(state.topPlaylist, isVisible)
-        RecapSlideType.PLAYLIST -> PlaylistPage(state, isVisible)
-        RecapSlideType.SUMMARY -> ConclusionPage(state, isVisible, onClose, onOpenArtist, onOpenAlbum)
     }
 }
 
@@ -465,6 +498,9 @@ private fun StoryPage(
 private fun StoryUnavailable(
     title: String,
     description: String? = null,
+    titleColor: Color,
+    bodyColor: Color,
+    actionColor: Color,
     onClose: () -> Unit,
 ) {
     Column(
@@ -475,7 +511,7 @@ private fun StoryUnavailable(
         Text(
             text = title,
             style = MaterialTheme.typography.headlineSmall,
-            color = Color.White,
+            color = titleColor,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
         )
@@ -483,12 +519,12 @@ private fun StoryUnavailable(
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.85f),
+                color = bodyColor,
                 textAlign = TextAlign.Center,
             )
         }
         TextButton(onClick = onClose) {
-            Text(stringResource(R.string.recap_back), color = Color.White)
+            Text(stringResource(R.string.recap_back), color = actionColor)
         }
     }
 }
@@ -509,39 +545,4 @@ internal fun slideCoverUrl(slide: RecapSlideType, state: WrappedState): String? 
         else -> song
     }
     return cover?.takeIf(String::isNotBlank) ?: song ?: artist ?: album?.takeIf(String::isNotBlank)
-}
-
-@Preview(widthDp = 360, heightDp = 780, locale = "es")
-@Composable
-private fun StoryPlayerPreview() {
-    CompositionLocalProvider(LocalReduceMotion provides true) {
-        MaterialTheme(typography = storyTypography) {
-            Box(Modifier.fillMaxSize()) {
-                WrappedBackground(null, Modifier.matchParentSize())
-                Column {
-                    StoryProgressBar(
-                        page = 1,
-                        pageCount = 5,
-                        durationMillis = 5_500,
-                        isPaused = true,
-                        onAdvance = {},
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                    )
-                    StoryTopHeader(
-                        periodLabel = "Noviembre 2026",
-                        isWrapped = false,
-                        isHolding = false,
-                        isMuted = true,
-                        canShare = true,
-                        isSharing = false,
-                        onShare = {},
-                        onToggleAudio = {},
-                        onClose = {},
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                    RecapMinutesPage(null, 2_456, true, {})
-                }
-            }
-        }
-    }
 }

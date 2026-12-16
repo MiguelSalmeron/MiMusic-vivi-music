@@ -322,6 +322,13 @@ fun AboutScreen(
                     isExpressive = true,
                     isExternalLink = true
                 ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.license_vivi),
+                    title = { Text(stringResource(R.string.font_and_asset_licenses)) },
+                    description = { Text(stringResource(R.string.font_and_asset_licenses_desc)) },
+                    onClick = { navController.navigate("settings/licenses") },
+                    isExpressive = true,
+                ),
             )
         )
         Spacer(modifier = Modifier.height(20.dp))

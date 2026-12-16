@@ -39,6 +39,7 @@ import com.music.vivi.ui.screens.playlist.TopPlaylistScreen
 import com.music.vivi.ui.screens.search.OnlineSearchResult
 import com.music.vivi.ui.screens.search.SearchScreen
 import com.music.vivi.ui.screens.settings.AboutScreen
+import com.music.vivi.ui.screens.settings.LicensesScreen
 import com.music.vivi.ui.screens.settings.AppearanceSettings
 import com.music.vivi.ui.screens.settings.CanvasSelection
 import com.music.vivi.ui.screens.settings.FontSelectionScreen
@@ -435,6 +436,10 @@ fun NavGraphBuilder.navigationBuilder(
 
     composable("settings/about") {
         AboutScreen(navController, scrollBehavior)
+    }
+
+    composable("settings/licenses") {
+        LicensesScreen(navController, scrollBehavior)
     }
 
     composable("update") {
