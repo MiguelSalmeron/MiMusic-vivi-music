@@ -84,3 +84,12 @@ internal fun lockScreenClockPattern(is24Hour: Boolean): String =
 
 internal fun formatLockScreenClock(now: LocalDateTime, is24Hour: Boolean): String =
     now.format(DateTimeFormatter.ofPattern(lockScreenClockPattern(is24Hour)))
+
+internal const val LOCK_SCREEN_COVER_PLAYING_SCALE = 1f
+internal const val LOCK_SCREEN_COVER_PAUSED_SCALE = 0.86f
+
+internal fun lockScreenCoverScale(playing: Boolean): Float =
+    if (playing) LOCK_SCREEN_COVER_PLAYING_SCALE else LOCK_SCREEN_COVER_PAUSED_SCALE
+
+internal fun lockScreenAnimationsEnabled(animatorDurationScale: Float): Boolean =
+    animatorDurationScale > 0f

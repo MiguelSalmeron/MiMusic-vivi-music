@@ -203,6 +203,7 @@ class LockScreenActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         forceShow = intent.getBooleanExtra(EXTRA_FORCE, false)
         publishClock()
+        publishAnimationsEnabled()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
         } else {
@@ -248,6 +249,7 @@ class LockScreenActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        publishAnimationsEnabled()
         handler.removeCallbacks(lockStateTicker)
         val keyguard = getSystemService(KeyguardManager::class.java)
         val interactive = getSystemService(PowerManager::class.java)?.isInteractive == true
@@ -322,6 +324,15 @@ class LockScreenActivity : ComponentActivity() {
         dateLine = rawDate.replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
         }
+    }
+
+    private fun publishAnimationsEnabled() {
+        val animatorScale = Settings.Global.getFloat(
+            contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+        animationsEnabled = lockScreenAnimationsEnabled(animatorScale)
     }
 
     fun toggle() {
@@ -406,6 +417,7 @@ class LockScreenActivity : ComponentActivity() {
         var dateLine by mutableStateOf("")
         var positionMs by mutableLongStateOf(0L)
         var durationMs by mutableLongStateOf(0L)
+        var animationsEnabled by mutableStateOf(true)
 
         private fun dateFormatterForLocale(locale: Locale): DateTimeFormatter =
             if (locale.language == "es") {
@@ -582,14 +594,21 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
         blurRadius = 5,
     )
 
-    val coverScale by animateFloatAsState(
-        targetValue = if (playing) 1f else 0.87f,
-        animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "iosCoverScale",
-    )
+    val targetCoverScale = lockScreenCoverScale(playing)
+    // animateFloatAsState starts at its target value, so opening the cover never animates
+    // its first frame. With system animations disabled, skip the animation entirely.
+    val coverScale = if (LockScreenActivity.animationsEnabled) {
+        animateFloatAsState(
+            targetValue = targetCoverScale,
+            animationSpec = spring(
+                dampingRatio = 0.6f,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            label = "iosCoverScale",
+        ).value
+    } else {
+        targetCoverScale
+    }
 
     val coverShape = RoundedCornerShape(22.dp)
     val glassCardShape = RoundedCornerShape(28.dp)
@@ -751,7 +770,7 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                         scaleY = coverScale
                     }
                     .shadow(
-                        elevation = 28.dp,
+                        elevation = (28f * coverScale).dp,
                         shape = coverShape,
                         ambientColor = Color.Black.copy(alpha = 0.60f),
                         spotColor = Color.Black.copy(alpha = 0.70f),
