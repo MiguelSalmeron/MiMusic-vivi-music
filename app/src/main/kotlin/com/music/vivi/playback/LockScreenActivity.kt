@@ -619,7 +619,26 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
         )
         // When the content scrolls, vertical drags go to scrollable first, so the swipe
         // gesture is limited to the top overlay below. Normal screens keep full-screen swipe.
-        val swipeModifier = rememberLockScreenSwipeModifier(host)
+        var verticalDrag by remember { mutableFloatStateOf(0f) }
+        val swipeModifier = Modifier.pointerInput(host) {
+            detectVerticalDragGestures(
+                onVerticalDrag = { _, amount ->
+                    verticalDrag += amount
+                    when {
+                        verticalDrag < -140f -> {
+                            verticalDrag = 0f
+                            host.requestUnlock()
+                        }
+                        verticalDrag > 160f -> {
+                            verticalDrag = 0f
+                            host.dismissToSystemLockScreen()
+                        }
+                    }
+                },
+                onDragEnd = { verticalDrag = 0f },
+                onDragCancel = { verticalDrag = 0f },
+            )
+        }
         Crossfade(
             targetState = blurredBackdrop,
             animationSpec = tween(420),
@@ -925,30 +944,6 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                     .then(swipeModifier),
             )
         }
-    }
-}
-
-@Composable
-private fun rememberLockScreenSwipeModifier(host: LockScreenActivity): Modifier {
-    var verticalDrag by remember { mutableFloatStateOf(0f) }
-    return Modifier.pointerInput(host) {
-        detectVerticalDragGestures(
-            onVerticalDrag = { _, amount ->
-                verticalDrag += amount
-                when {
-                    verticalDrag < -140f -> {
-                        verticalDrag = 0f
-                        host.requestUnlock()
-                    }
-                    verticalDrag > 160f -> {
-                        verticalDrag = 0f
-                        host.dismissToSystemLockScreen()
-                    }
-                }
-            },
-            onDragEnd = { verticalDrag = 0f },
-            onDragCancel = { verticalDrag = 0f },
-        )
     }
 }
 
