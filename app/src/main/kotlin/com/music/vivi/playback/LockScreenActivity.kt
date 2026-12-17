@@ -422,13 +422,20 @@ class LockScreenActivity : ComponentActivity() {
             if (isVisible || dismissedForCurrentLockCycle) return
             if (ViviPrefCache.get(LockScreenArtworkKey) == false) return
             if (!overlayPermissionGranted(context)) {
-                // Android 10+ blocks background activity starts unless an exemption applies;
-                // SYSTEM_ALERT_WINDOW is the exemption used here. On Android 15 the
-                // SYSTEM_ALERT_WINDOW exemption for background foreground-service starts
-                // requires a visible overlay window, and non-visible windows no longer count
-                // for background activity starts. Starting this activity still depends on the
-                // permission, so without it keep the normal MediaStyle notification and skip
-                // the overlay silently.
+                // Background activity launch (BAL) check.
+                // Confirmed in Android 15 docs
+                // (developer.android.com/about/versions/15/behavior-changes-15):
+                // - "Restrictions on starting foreground services while an app holds the
+                //   SYSTEM_ALERT_WINDOW permission": the visible-overlay requirement narrows
+                //   the SAW exemption for starting FOREGROUND SERVICES from the background.
+                // - "Secured background activity launches": PendingIntent creators block BAL
+                //   by default and non-visible windows no longer count for BAL. SAW remains
+                //   listed as an activity BAL exemption in Android's background-starts guide.
+                // Not confirmed: that an activity started here (from the notification-listener
+                // service in the background, with SAW granted) is always allowed on every
+                // Android 15/OEM build. The canDrawOverlays check above and the try/catch
+                // around startActivity keep the worst case passive: keep the normal
+                // MediaStyle notification and skip the overlay.
                 Timber.tag(TAG).d("Lock screen artwork skipped: overlay permission not granted")
                 return
             }
