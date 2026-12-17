@@ -558,6 +558,8 @@ class MusicService :
     private fun maybeShowLockScreen() {
         if (!isLockScreenPlaybackEligible()) return
         if (LockScreenActivity.dismissedForCurrentLockCycle) return
+        val power = getSystemService(PowerManager::class.java)
+        if (power?.isInteractive != true) return
         val keyguard = getSystemService(KeyguardManager::class.java) ?: return
         if (!keyguard.isKeyguardLocked) return
         LockScreenActivity.show(this)
