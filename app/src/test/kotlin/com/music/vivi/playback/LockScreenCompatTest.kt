@@ -64,6 +64,36 @@ class LockScreenCompatTest {
     }
 
     @Test
+    fun layoutMetricsKeepNormalPortraitDesign() {
+        val metrics = lockScreenLayoutMetrics(widthDp = 360f, heightDp = 800f, fontScale = 1f)
+        assertEquals(360f * 0.84f, metrics.coverSizeDp, 0.01f)
+        assertEquals(82f, metrics.clockFontSizeSp, 0.01f)
+        assertEquals(86.1f, metrics.clockLineHeightSp, 0.05f)
+        assertFalse(metrics.scrollable)
+    }
+
+    @Test
+    fun layoutMetricsAdaptToLandscapeAndSmallScreens() {
+        val landscape = lockScreenLayoutMetrics(widthDp = 800f, heightDp = 360f, fontScale = 1f)
+        assertTrue(landscape.scrollable)
+        assertTrue(landscape.coverSizeDp <= 360f * 0.45f + 0.01f)
+
+        val small = lockScreenLayoutMetrics(widthDp = 320f, heightDp = 480f, fontScale = 1f)
+        assertTrue(small.scrollable)
+        assertTrue(small.coverSizeDp <= 320f * 0.84f + 0.01f)
+    }
+
+    @Test
+    fun layoutMetricsCapClockGrowthWithLargeFontScale() {
+        val normal = lockScreenLayoutMetrics(widthDp = 360f, heightDp = 800f, fontScale = 1f)
+        val large = lockScreenLayoutMetrics(widthDp = 360f, heightDp = 800f, fontScale = 1.6f)
+        assertTrue(large.scrollable)
+        val normalRendered = normal.clockFontSizeSp * 1f
+        val largeRendered = large.clockFontSizeSp * 1.6f
+        assertTrue(largeRendered <= normalRendered * 1.15f + 0.01f)
+    }
+
+    @Test
     fun miuiLockStateCombinesOpsFailClosed() {
         assertEquals(
             MiuiLockOpState.GRANTED,

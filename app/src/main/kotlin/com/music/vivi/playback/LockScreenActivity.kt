@@ -48,10 +48,10 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,8 +60,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -85,6 +87,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -584,8 +587,9 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
     var verticalDrag by remember { mutableFloatStateOf(0f) }
     val coverShape = RoundedCornerShape(22.dp)
     val glassCardShape = RoundedCornerShape(28.dp)
+    val scrollState = rememberScrollState()
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
@@ -621,6 +625,11 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                 )
             },
     ) {
+        val layout = lockScreenLayoutMetrics(
+            widthDp = maxWidth.value,
+            heightDp = maxHeight.value,
+            fontScale = LocalDensity.current.fontScale,
+        )
         Crossfade(
             targetState = blurredBackdrop,
             animationSpec = tween(420),
@@ -662,6 +671,13 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
+                .then(
+                    if (layout.scrollable) {
+                        Modifier.verticalScroll(scrollState)
+                    } else {
+                        Modifier
+                    }
+                )
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp),
@@ -701,23 +717,26 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                 text = clock,
                 color = Color.White.copy(alpha = 0.96f),
                 style = TextStyle(
-                    fontSize = 82.sp,
+                    fontSize = layout.clockFontSizeSp.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-2.5).sp,
-                    lineHeight = 86.sp,
+                    lineHeight = layout.clockLineHeightSp.sp,
                     fontFeatureSettings = "tnum",
                 ),
                 textAlign = TextAlign.Center,
                 maxLines = 1,
             )
 
-            Spacer(modifier = Modifier.weight(1f))
+            if (layout.scrollable) {
+                Spacer(modifier = Modifier.height(16.dp))
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
 
             // Hero floating rounded album cover with iOS play/pause spring bounce
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.84f)
-                    .aspectRatio(1f)
+                    .size(layout.coverSizeDp.dp)
                     .graphicsLayer {
                         scaleX = coverScale
                         scaleY = coverScale
@@ -751,7 +770,11 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            if (layout.scrollable) {
+                Spacer(modifier = Modifier.height(16.dp))
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
 
             // Bottom iOS frosted glass Now Playing card
             Column(
