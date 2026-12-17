@@ -27,6 +27,7 @@ import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -232,7 +233,7 @@ fun PlayerSettings(
         LockScreenLastFailureReasonKey,
         defaultValue = ""
     )
-    var lockScreenStatusNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var lockScreenStatusNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var hasOverlayPermission by remember { mutableStateOf(overlayPermissionGranted(context)) }
     var hasMiuiLockPermissions by remember { mutableStateOf(miuiLockPermissionsGranted(context)) }
     var hasAllCorePermissions by remember {
