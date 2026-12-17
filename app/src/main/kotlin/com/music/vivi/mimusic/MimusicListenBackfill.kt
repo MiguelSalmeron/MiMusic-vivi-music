@@ -19,7 +19,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -67,11 +69,22 @@ object MimusicListenBackfill {
     fun stop() {
         job?.cancel()
         job = null
-        _progress.value = _progress.value.copy(running = false, message = "stopped")
+        val prev = _progress.value
+        _progress.value = prev.copy(running = false, message = "stopped")
+        if (prev.uploadedInRun > 0) {
+            MimusicSync.invalidateRecapCaches()
+        }
+    }
+
+    fun resetOnSignOut() {
+        job?.cancel()
+        job = null
+        _progress.value = Progress()
     }
 
     private suspend fun runBackfill(context: Context, cloud: MimusicCloud) {
-        val userId = cloud.tokens()?.userId.orEmpty()
+        val tok = cloud.tokens()
+        val userId = tok?.userId ?: tok?.accessToken?.let { MimusicCloud.jwtSub(it) }.orEmpty()
         val storedUser = context.dataStore.get(MimusicBackfillUserIdKey, "")
         var afterId = context.dataStore.get(MimusicBackfillLastEventIdKey, 0L)
         if (userId.isNotEmpty() && storedUser.isNotEmpty() && storedUser != userId) {
@@ -89,7 +102,7 @@ object MimusicListenBackfill {
         var backoffMs = 2_000L
         _progress.value = Progress(running = true, lastEventId = afterId, uploadedInRun = 0)
 
-        while (job?.isActive == true) {
+        while (coroutineContext.isActive) {
             val batch = db.eventsAfterId(afterId, BATCH)
             if (batch.isEmpty()) {
                 _progress.value = Progress(
@@ -99,6 +112,7 @@ object MimusicListenBackfill {
                     done = true,
                     message = "done",
                 )
+                MimusicSync.invalidateRecapCaches()
                 Timber.tag(TAG).i("backfill complete lastId=%d uploaded=%d", afterId, uploaded)
                 return
             }

@@ -8,6 +8,7 @@ package com.music.vivi.ui.screens.wrapped
 import android.content.Context
 import com.music.vivi.constants.CloudRecapsKey
 import com.music.vivi.mimusic.MimusicCloud
+import com.music.vivi.mimusic.MimusicSync
 import com.music.vivi.utils.dataStore
 import com.music.vivi.utils.get
 import kotlinx.coroutines.CancellationException
@@ -23,19 +24,43 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Picks the cloud or the Room data source for a period.
  *
- * - Cloud recaps off: Room, flagged [Selection.localOnly].
- * - Cloud on: tries the cloud for at most [CLOUD_TIMEOUT_MS]; any failure falls back to Room (also local-only).
+ * - Cloud recaps off: Room, flagged [Selection.localOnly] = false.
+ * - Cloud on: tries the cloud for at most [CLOUD_TIMEOUT_MS]; any failure falls back to Room (local-only).
  * - Cloud on but the old Room history was never uploaded and the period starts before the cloud's
- *   first event: Room, flagged [Selection.needsBackfill].
+ *   first event: Room, flagged [Selection.needsBackfill] (never cached so backfill completion takes effect immediately).
  *
- * Summaries of closed periods are cached for the process lifetime. After a cloud failure the cloud is
- * skipped for [COOLDOWN_MS], so a screen that loads many periods never waits 5 s for each of them.
+ * Summaries of closed periods are cached per account/config until invalidated via [clearCache]
+ * (triggered on sign-in, sign-out, cloud switch toggle, or backfill completion). After a cloud
+ * failure the cloud is skipped for [COOLDOWN_MS], so a screen that loads many periods never waits
+ * 5 s for each of them.
  */
-class SelectingRecapDataSource(
-    private val context: Context,
+class SelectingRecapDataSource internal constructor(
     private val room: RecapDataSource,
-    private val cloudProvider: () -> MimusicCloud,
+    private val cloudDataSourceProvider: () -> RecapDataSource,
+    private val cloudRecapsEnabledProvider: suspend () -> Boolean,
+    private val currentUserIdProvider: () -> String?,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) : RecapDataSource {
+
+    constructor(
+        context: Context,
+        room: RecapDataSource,
+        cloudProvider: () -> MimusicCloud,
+    ) : this(
+        room = room,
+        cloudDataSourceProvider = { CloudRecapDataSource(cloudProvider()) },
+        cloudRecapsEnabledProvider = {
+            withContext(Dispatchers.IO) {
+                context.dataStore.get(CloudRecapsKey, false)
+            }
+        },
+        currentUserIdProvider = {
+            val cloud = cloudProvider()
+            cloud.tokens()?.let { tok -> tok.userId ?: MimusicCloud.jwtSub(tok.accessToken) }
+        },
+    ) {
+        MimusicSync.addRecapInvalidationListener { clearCache() }
+    }
 
     /** The source chosen for a period plus its summary and the flags the UI should show. */
     data class Selection(
@@ -47,9 +72,15 @@ class SelectingRecapDataSource(
         val isCloud: Boolean get() = source is CloudRecapDataSource
     }
 
+    private data class CachedBounds(
+        val userId: String?,
+        val fetchedAtMs: Long,
+        val bounds: RecapBounds,
+    )
+
     private val cache = ConcurrentHashMap<String, Selection>()
     private val cloudDownUntilMs = AtomicLong(0)
-    private val cachedCloudBounds = AtomicReference<Pair<Long, RecapBounds>?>(null)
+    private val cachedCloudBounds = AtomicReference<CachedBounds?>(null)
 
     fun clearCache() {
         cache.clear()
@@ -67,10 +98,11 @@ class SelectingRecapDataSource(
         detailed: Boolean = true,
         useCache: Boolean = true,
     ): Selection {
-        val cloudOn = cloudRecapsEnabled()
-        val key = cacheKey(period, hideVideos, cloudOn, detailed)
+        val cloudOn = cloudRecapsEnabledProvider()
+        val userId = if (cloudOn) currentUserIdProvider() else null
+        val key = cacheKey(period, hideVideos, cloudOn, detailed, userId)
         if (useCache && period.isClosed) {
-            (cache[key] ?: if (!detailed) cache[cacheKey(period, hideVideos, cloudOn, true)] else null)
+            (cache[key] ?: if (!detailed) cache[cacheKey(period, hideVideos, cloudOn, true, userId)] else null)
                 ?.let { return it }
         }
         if (!cloudOn) {
@@ -79,9 +111,12 @@ class SelectingRecapDataSource(
                 if (period.isClosed) cache[key] = it
             }
         }
-        val cloudSelection = trySelectCloud(period, hideVideos, detailed)
+        val cloudSelection = trySelectCloud(period, hideVideos, detailed, userId)
         if (cloudSelection != null) {
-            if (period.isClosed) cache[key] = cloudSelection
+            // Never pin needsBackfill=true in cache so completing backfill takes effect immediately.
+            if (period.isClosed && !cloudSelection.needsBackfill) {
+                cache[key] = cloudSelection
+            }
             return cloudSelection
         }
         // Cloud failed: answer from Room but do not cache, so a later call can retry the cloud.
@@ -102,12 +137,17 @@ class SelectingRecapDataSource(
         needsBackfill = needsBackfill,
     )
 
-    private suspend fun trySelectCloud(period: RecapPeriod, hideVideos: Boolean, detailed: Boolean): Selection? {
-        if (System.currentTimeMillis() < cloudDownUntilMs.get()) return null
-        val cloud = CloudRecapDataSource(cloudProvider())
+    private suspend fun trySelectCloud(
+        period: RecapPeriod,
+        hideVideos: Boolean,
+        detailed: Boolean,
+        userId: String?,
+    ): Selection? {
+        if (nowMs() < cloudDownUntilMs.get()) return null
+        val cloud = cloudDataSourceProvider()
         val outcome: CloudOutcome = try {
             withTimeout(CLOUD_TIMEOUT_MS) {
-                val cloudBounds = cloudBounds(cloud) ?: error("stats_bounds unavailable")
+                val cloudBounds = cloudBounds(cloud, userId) ?: error("stats_bounds unavailable")
                 if (hasBackfillGap(period, cloudBounds)) {
                     CloudOutcome.Gap
                 } else {
@@ -116,13 +156,13 @@ class SelectingRecapDataSource(
             }
         } catch (e: TimeoutCancellationException) {
             Timber.tag(TAG).w("Cloud recap timed out for ${period.key}; using local data")
-            cloudDownUntilMs.set(System.currentTimeMillis() + COOLDOWN_MS)
+            cloudDownUntilMs.set(nowMs() + COOLDOWN_MS)
             return null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Timber.tag(TAG).w(e, "Cloud recap failed for ${period.key}; using local data")
-            cloudDownUntilMs.set(System.currentTimeMillis() + COOLDOWN_MS)
+            cloudDownUntilMs.set(nowMs() + COOLDOWN_MS)
             return null
         }
         return when (outcome) {
@@ -131,11 +171,15 @@ class SelectingRecapDataSource(
         }
     }
 
-    private suspend fun cloudBounds(cloud: CloudRecapDataSource): RecapBounds? {
-        val now = System.currentTimeMillis()
-        cachedCloudBounds.get()?.let { (at, bounds) -> if (now - at < BOUNDS_TTL_MS) return bounds }
+    private suspend fun cloudBounds(cloud: RecapDataSource, userId: String?): RecapBounds? {
+        val now = nowMs()
+        cachedCloudBounds.get()?.let { cached ->
+            if (cached.userId == userId && now - cached.fetchedAtMs < BOUNDS_TTL_MS) {
+                return cached.bounds
+            }
+        }
         val fresh = cloud.bounds() ?: return null
-        cachedCloudBounds.set(System.currentTimeMillis() to fresh)
+        cachedCloudBounds.set(CachedBounds(userId = userId, fetchedAtMs = nowMs(), bounds = fresh))
         return fresh
     }
 
@@ -150,12 +194,13 @@ class SelectingRecapDataSource(
         return roomFirst < cloudFirst - GAP_TOLERANCE_MS && periodFrom < cloudFirst
     }
 
-    private suspend fun cloudRecapsEnabled(): Boolean = withContext(Dispatchers.IO) {
-        context.dataStore.get(CloudRecapsKey, false)
-    }
-
-    private fun cacheKey(period: RecapPeriod, hideVideos: Boolean, cloudOn: Boolean, detailed: Boolean) =
-        "${period.key}|$hideVideos|$cloudOn|$detailed"
+    private fun cacheKey(
+        period: RecapPeriod,
+        hideVideos: Boolean,
+        cloudOn: Boolean,
+        detailed: Boolean,
+        userId: String?,
+    ) = "${period.key}|$hideVideos|$cloudOn|$detailed|${userId.orEmpty()}"
 
     override suspend fun summary(period: RecapPeriod, hideVideos: Boolean, detailed: Boolean): RecapSummary =
         select(period, hideVideos, detailed).summary
@@ -173,22 +218,23 @@ class SelectingRecapDataSource(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!selection.isCloud) throw e
+            if (selection.source === room) throw e
             room.top(kind, period, limit, offset, hideVideos)
         }
     }
 
     override suspend fun bounds(): RecapBounds? {
-        if (cloudRecapsEnabled() && System.currentTimeMillis() >= cloudDownUntilMs.get()) {
+        if (cloudRecapsEnabledProvider() && nowMs() >= cloudDownUntilMs.get()) {
+            val userId = currentUserIdProvider()
             try {
-                withTimeout(CLOUD_TIMEOUT_MS) { cloudBounds(CloudRecapDataSource(cloudProvider())) }
+                withTimeout(CLOUD_TIMEOUT_MS) { cloudBounds(cloudDataSourceProvider(), userId) }
                     ?.let { return it }
             } catch (e: TimeoutCancellationException) {
-                cloudDownUntilMs.set(System.currentTimeMillis() + COOLDOWN_MS)
+                cloudDownUntilMs.set(nowMs() + COOLDOWN_MS)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                cloudDownUntilMs.set(System.currentTimeMillis() + COOLDOWN_MS)
+                cloudDownUntilMs.set(nowMs() + COOLDOWN_MS)
             }
         }
         return room.bounds()

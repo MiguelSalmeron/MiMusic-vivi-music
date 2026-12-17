@@ -8,29 +8,82 @@ package com.music.vivi.utils
 import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
+import androidx.datastore.preferences.core.PreferencesFileSerializer
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.music.vivi.BuildConfig
+import com.music.vivi.artwork.ArtworkBackup
+import com.music.vivi.constants.DataSyncIdKey
+import com.music.vivi.constants.DeeplApiKey
+import com.music.vivi.constants.DiscordTokenKey
+import com.music.vivi.constants.InnerTubeCookieKey
+import com.music.vivi.constants.LastFMSessionKey
+import com.music.vivi.constants.ListenTogetherSessionTokenKey
+import com.music.vivi.constants.MimusicBackfillLastEventIdKey
+import com.music.vivi.constants.MimusicBackfillUserIdKey
+import com.music.vivi.constants.OpenRouterApiKey
+import com.music.vivi.constants.ProxyPasswordKey
+import com.music.vivi.constants.ProxyUsernameKey
+import com.music.vivi.constants.SpotifySessionKey
+import com.music.vivi.constants.VisitorDataKey
 import com.music.vivi.db.InternalDatabase
-import com.music.vivi.viewmodels.BackupRestoreViewModel
 import com.music.vivi.extensions.div
 import com.music.vivi.extensions.zipOutputStream
-import com.music.vivi.artwork.ArtworkBackup
+import com.music.vivi.viewmodels.BackupRestoreViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import timber.log.Timber
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 
+/**
+ * Automatic backups (weekly and before-update).
+ *
+ * Criterion for C-10: Auto-backups continue to be saved to `Download/vivimusic/` so they survive
+ * app uninstall/reinstall (unlike `getExternalFilesDir`), but `settings.preferences_pb` is ALWAYS
+ * sanitized before packaging to strip all authentication cookies, session tokens, API keys, proxy
+ * credentials, and device/account-bound sync cursors (`SENSITIVE_PREFERENCE_KEY_NAMES`). If
+ * deserialization fails, settings export fails closed (entry omitted) so raw credentials are never
+ * written to shared storage.
+ */
 object AutoBackupHelper {
     private const val WEEKLY_WORK_NAME = "weekly_auto_backup"
+
+    internal val SENSITIVE_PREFERENCE_KEY_NAMES: Set<String> = setOf(
+        InnerTubeCookieKey.name,
+        VisitorDataKey.name,
+        DataSyncIdKey.name,
+        DiscordTokenKey.name,
+        LastFMSessionKey.name,
+        SpotifySessionKey.name,
+        ProxyUsernameKey.name,
+        ProxyPasswordKey.name,
+        ListenTogetherSessionTokenKey.name,
+        OpenRouterApiKey.name,
+        DeeplApiKey.name,
+        MimusicBackfillLastEventIdKey.name,
+        MimusicBackfillUserIdKey.name,
+    )
+
+    internal suspend fun sanitizePreferences(input: InputStream, output: OutputStream) {
+        val original = PreferencesFileSerializer.readFrom(input)
+        val sanitized = original.toMutablePreferences()
+        val keysToRemove = sanitized.asMap().keys.filter { it.name in SENSITIVE_PREFERENCE_KEY_NAMES }
+        for (key in keysToRemove) {
+            sanitized.remove(key)
+        }
+        PreferencesFileSerializer.writeTo(sanitized.toPreferences(), output)
+    }
 
     fun getBackupDir(context: Context): File {
         val dir = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -64,12 +117,26 @@ object AutoBackupHelper {
             
             FileOutputStream(tempFile).use { fos ->
                 fos.buffered().zipOutputStream().use { outputStream ->
-                    // 1. Settings Backup
+                    // 1. Settings Backup (sanitized: strip all cookies, tokens, API keys, and proxy creds)
                     val settingsFile = context.filesDir / "datastore" / BackupRestoreViewModel.SETTINGS_FILENAME
                     if (settingsFile.exists()) {
-                        settingsFile.inputStream().buffered().use { inputStream ->
+                        val sanitizedBytes = runCatching {
+                            ByteArrayOutputStream().also { baos ->
+                                settingsFile.inputStream().buffered().use { inputStream ->
+                                    runBlocking(Dispatchers.IO) {
+                                        sanitizePreferences(inputStream, baos)
+                                    }
+                                }
+                            }.toByteArray()
+                        }.onFailure { err ->
+                            Timber.tag("AutoBackup").w(
+                                err,
+                                "Skipping settings entry in auto-backup: failed to sanitize preferences",
+                            )
+                        }.getOrNull()
+                        if (sanitizedBytes != null) {
                             outputStream.putNextEntry(ZipEntry(BackupRestoreViewModel.SETTINGS_FILENAME))
-                            inputStream.copyTo(outputStream)
+                            outputStream.write(sanitizedBytes)
                         }
                     }
 

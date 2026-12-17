@@ -9,11 +9,13 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import com.music.vivi.R
 import com.music.vivi.constants.ArtistSongSortType
+import com.music.vivi.constants.CloudRecapsKey
 import com.music.vivi.constants.HideVideoSongsKey
 import com.music.vivi.db.DatabaseDao
 import com.music.vivi.db.entities.PlaylistEntity
 import com.music.vivi.db.entities.SongEntity
 import com.music.vivi.db.entities.RecapRecordEntity
+import com.music.vivi.mimusic.MimusicSync
 import com.music.vivi.repositories.PlaylistMembershipRepository
 import com.music.vivi.utils.PlaylistCandidate
 import com.music.vivi.utils.PlaylistEstimationCalculator
@@ -44,10 +46,19 @@ class WrappedManager(
     private val loadMutex = Mutex()
     private var loadedMembershipRevision = -1L
     private var loadedHideVideos: Boolean? = null
+    private var loadedCloudRecaps: Boolean? = null
+    private var loadedRecapCacheVersion = -1L
     val membershipRevision = playlistMembershipRepository.revision
 
     private val _state = MutableStateFlow(WrappedState())
     val state = _state.asStateFlow()
+
+    init {
+        MimusicSync.addRecapInvalidationListener {
+            loadedRecapCacheVersion = -1L
+            _state.value = WrappedState()
+        }
+    }
 
     /**
      * Loads every metric for [period]. Runs on the caller scope, there are no jobs owned by
@@ -58,8 +69,12 @@ class WrappedManager(
             val extended = period !is RecapPeriod.Week && period !is RecapPeriod.Month
             val revision = membershipRevision.value
             val hideVideos = context.dataStore.get(HideVideoSongsKey, false)
+            val cloudRecaps = context.dataStore.get(CloudRecapsKey, false)
+            val cacheVersion = MimusicSync.recapCacheVersion.value
             if (!force && _state.value.period?.key == period.key && _state.value.isDataReady &&
-                loadedHideVideos == hideVideos && (!extended || loadedMembershipRevision == revision)
+                loadedHideVideos == hideVideos && loadedCloudRecaps == cloudRecaps &&
+                loadedRecapCacheVersion == cacheVersion &&
+                (!extended || loadedMembershipRevision == revision)
             ) return
             _state.value = WrappedState(period = period, isDataReady = false)
 
@@ -114,6 +129,10 @@ class WrappedManager(
                             missingSongs = period.missingSongs(summary.uniqueSongs),
                         ),
                     )
+                    loadedHideVideos = hideVideos
+                    loadedCloudRecaps = cloudRecaps
+                    loadedRecapCacheVersion = cacheVersion
+                    loadedMembershipRevision = revision
                     return@withContext
                 }
 
@@ -168,6 +187,8 @@ class WrappedManager(
                     topPlaylist = topPlaylist,
                 )
                 loadedHideVideos = hideVideos
+                loadedCloudRecaps = cloudRecaps
+                loadedRecapCacheVersion = cacheVersion
                 loadedMembershipRevision = revision
                 Timber.tag("WrappedManager").d("Prepared ${period.key}: ${slides.size} slides")
             }

@@ -22,6 +22,10 @@ import com.music.vivi.extensions.tryOrNull
 import com.music.vivi.extensions.zipInputStream
 import com.music.vivi.extensions.zipOutputStream
 import com.music.vivi.artwork.ArtworkBackup
+import com.music.vivi.mimusic.MimusicCloud
+import com.music.vivi.mimusic.MimusicListenBackfill
+import com.music.vivi.mimusic.MimusicPresence
+import com.music.vivi.mimusic.MimusicSync
 import com.music.vivi.playback.MusicService
 import com.music.vivi.playback.MusicService.Companion.PERSISTENT_QUEUE_FILE
 import com.music.vivi.utils.reportException
@@ -29,6 +33,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import timber.log.Timber
+import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
@@ -109,6 +114,14 @@ class BackupRestoreViewModel @Inject constructor(
 
     private fun restoreFromInputStream(context: Context, raw: java.io.InputStream) {
         runCatching {
+            // Stop playback and background Room/sync writers BEFORE touching Room DB or DataStore
+            // so no active connection writes to SQLite or leaves stale WAL/SHM frames behind.
+            MimusicListenBackfill.stop()
+            MimusicSync.stopSessionTicker()
+            MimusicPresence.stopRealtime()
+            MimusicPresence.setPauseHandler(null)
+            context.stopService(Intent(context, MusicService::class.java))
+
             raw.use {
                 it.zipInputStream().use { inputStream ->
                     var entry = tryOrNull { inputStream.nextEntry } // prevent ZipException
@@ -127,13 +140,19 @@ class BackupRestoreViewModel @Inject constructor(
                             InternalDatabase.DB_NAME -> {
                                 Timber.tag("RESTORE").i("Restoring DB (entry = ${entry.name})")
                                 foundAny = true
-                                // capture path before closing DB to avoid reopening race
+                                // Capture path before closing DB to avoid reopening race.
                                 val dbPath = database.openHelper.writableDatabase.path
+                                    ?: context.getDatabasePath(InternalDatabase.DB_NAME).path
                                 runBlocking(Dispatchers.IO) { database.checkpoint() }
                                 database.close()
+                                // Remove stale WAL/SHM/journal sidecars BEFORE overwriting song.db so
+                                // SQLite never replays old frames onto the restored database.
+                                deleteSqliteSidecars(File(dbPath))
                                 Timber.tag("RESTORE").i("Overwriting DB at path: $dbPath")
                                 FileOutputStream(dbPath).use { outputStream ->
                                     inputStream.copyTo(outputStream)
+                                    outputStream.flush()
+                                    runCatching { outputStream.fd.sync() }
                                 }
                                 Timber.tag("RESTORE").i("DB overwrite complete")
                             }
@@ -149,8 +168,9 @@ class BackupRestoreViewModel @Inject constructor(
                 }
             }
 
-            context.stopService(Intent(context, MusicService::class.java))
             context.filesDir.resolve(PERSISTENT_QUEUE_FILE).delete()
+            context.filesDir.resolve(MimusicCloud.OUTBOX).delete()
+            context.filesDir.resolve("${MimusicCloud.OUTBOX}.tmp").delete()
             context.startActivity(Intent(context, MainActivity::class.java))
             exitProcess(0)
         }.onFailure {
@@ -333,5 +353,14 @@ class BackupRestoreViewModel @Inject constructor(
 
     companion object {
         const val SETTINGS_FILENAME = "settings.preferences_pb"
+
+        internal fun deleteSqliteSidecars(dbFile: File) {
+            listOf("-wal", "-shm", "-journal").forEach { suffix ->
+                val sidecar = File("${dbFile.path}$suffix")
+                if (sidecar.exists() && !sidecar.delete()) {
+                    Timber.tag("RESTORE").w("Could not delete SQLite sidecar: %s", sidecar.name)
+                }
+            }
+        }
     }
 }

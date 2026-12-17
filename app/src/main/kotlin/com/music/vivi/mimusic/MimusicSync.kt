@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
@@ -25,11 +26,29 @@ object MimusicSync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cloudRef = AtomicReference<MimusicCloud?>(null)
     private val lastSessionPushMs = AtomicLong(0)
+    private val tickerLock = Any()
     private var tickerJob: Job? = null
+    private var tickerState: SessionTickerState? = null
+    private var tickerProvider: (() -> SessionSnapshot?)? = null
     private val _lastRemoteSession = MutableStateFlow<MimusicCloud.LastSession?>(null)
     val lastRemoteSessionFlow: StateFlow<MimusicCloud.LastSession?> = _lastRemoteSession.asStateFlow()
     val lastRemoteSession: MimusicCloud.LastSession?
         get() = _lastRemoteSession.value
+
+    private val _recapCacheVersion = MutableStateFlow(0L)
+    val recapCacheVersion: StateFlow<Long> = _recapCacheVersion.asStateFlow()
+    private val recapInvalidationListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    fun addRecapInvalidationListener(listener: () -> Unit) {
+        recapInvalidationListeners.addIfAbsent(listener)
+    }
+
+    fun invalidateRecapCaches() {
+        for (listener in recapInvalidationListeners) {
+            runCatching { listener() }
+        }
+        _recapCacheVersion.value += 1L
+    }
 
     fun cloud(context: Context): MimusicCloud {
         cloudRef.get()?.let { return it }
@@ -122,42 +141,160 @@ object MimusicSync {
         }
     }
 
-    /** Call from MusicService: last_session ~20s + device_presence ~15s while playing. */
+    /**
+     * Call from MusicService: sends last_session + device_presence heartbeats every 15s ONLY
+     * while playing (at most one transition update if paused without a prior callback, then silent).
+     */
     fun startSessionTicker(
         context: Context,
         snapshot: () -> SessionSnapshot?,
     ) {
-        tickerJob?.cancel()
-        tickerJob = scope.launch {
-            while (isActive) {
-                delay(15.seconds)
-                val snap = withContext(Dispatchers.Main) { snapshot() } ?: continue
-                MimusicPresence.push(
-                    context = context,
-                    videoId = snap.videoId,
-                    title = snap.title,
-                    artist = snap.artist,
-                    positionMs = snap.positionMs,
-                    durationMs = snap.durationMs,
-                    isPlaying = snap.isPlaying,
-                    playlistKey = snap.playlistKey,
-                    force = true,
+        val app = context.applicationContext
+        synchronized(tickerLock) {
+            tickerProvider = snapshot
+            tickerJob?.cancel()
+            val state = SessionTickerState()
+            tickerState = state
+            tickerJob = if (cloud(app).signedIn()) {
+                launchSessionTickerLoop(
+                    scope = scope,
+                    intervalMs = 15.seconds.inWholeMilliseconds,
+                    state = state,
+                    readSnapshot = { withContext(Dispatchers.Main) { snapshot() } },
+                    onPushPresence = { snap ->
+                        MimusicPresence.push(
+                            context = app,
+                            videoId = snap.videoId,
+                            title = snap.title,
+                            artist = snap.artist,
+                            positionMs = snap.positionMs,
+                            durationMs = snap.durationMs,
+                            isPlaying = snap.isPlaying,
+                            playlistKey = snap.playlistKey,
+                            force = true,
+                        )
+                    },
+                    onPushSession = { snap ->
+                        onSessionProgress(
+                            context = app,
+                            videoId = snap.videoId,
+                            title = snap.title,
+                            artist = snap.artist,
+                            positionMs = snap.positionMs,
+                            durationMs = snap.durationMs,
+                            playlistKey = snap.playlistKey,
+                            force = true,
+                        )
+                    },
                 )
-                if (snap.isPlaying) {
-                    onSessionProgress(
-                        context = context,
-                        videoId = snap.videoId,
-                        title = snap.title,
-                        artist = snap.artist,
-                        positionMs = snap.positionMs,
-                        durationMs = snap.durationMs,
-                        playlistKey = snap.playlistKey,
-                        force = true,
-                    )
-                }
+            } else {
+                null
             }
         }
-        MimusicPresence.pullAndStart(context)
+        MimusicPresence.pullAndStart(app)
+    }
+
+    /** Call when playback explicitly transitions to paused and a paused push was already sent. */
+    fun notifyPlaybackPaused() {
+        synchronized(tickerLock) {
+            tickerState?.markPaused()
+        }
+    }
+
+    /**
+     * Stops the presence/session ticker. Pass [clearProvider] = true from `MusicService.onDestroy()`
+     * so no service reference is retained by this singleton.
+     */
+    fun stopSessionTicker(clearProvider: Boolean = true) {
+        synchronized(tickerLock) {
+            tickerJob?.cancel()
+            tickerJob = null
+            tickerState = null
+            if (clearProvider) {
+                tickerProvider = null
+            }
+        }
+    }
+
+    internal fun launchSessionTickerLoop(
+        scope: CoroutineScope,
+        intervalMs: Long,
+        readSnapshot: suspend () -> SessionSnapshot?,
+        onPushPresence: (SessionSnapshot) -> Unit,
+        onPushSession: (SessionSnapshot) -> Unit,
+        state: SessionTickerState = SessionTickerState(),
+    ): Job = scope.launch {
+        while (isActive) {
+            delay(intervalMs)
+            val snap = readSnapshot()
+            when (state.onTick(snap)) {
+                SessionTickerState.Action.PUSH_PLAYING -> {
+                    val active = snap ?: continue
+                    onPushPresence(active)
+                    onPushSession(active)
+                }
+                SessionTickerState.Action.PUSH_PAUSED_ONCE -> {
+                    val paused = snap ?: continue
+                    onPushPresence(paused)
+                }
+                SessionTickerState.Action.SKIP -> Unit
+            }
+        }
+    }
+
+    internal class SessionTickerState {
+        @Volatile
+        private var lastWasPlaying: Boolean = false
+
+        enum class Action {
+            PUSH_PLAYING,
+            PUSH_PAUSED_ONCE,
+            SKIP,
+        }
+
+        fun markPaused() {
+            lastWasPlaying = false
+        }
+
+        fun onTick(snapshot: SessionSnapshot?): Action {
+            if (snapshot == null) {
+                lastWasPlaying = false
+                return Action.SKIP
+            }
+            return if (snapshot.isPlaying) {
+                lastWasPlaying = true
+                Action.PUSH_PLAYING
+            } else if (lastWasPlaying) {
+                lastWasPlaying = false
+                Action.PUSH_PAUSED_ONCE
+            } else {
+                Action.SKIP
+            }
+        }
+    }
+
+    /** Full local cleanup on MIMUSIC sign-out (tokens, outbox, Realtime, ticker, backfill, caches). */
+    fun signOut(context: Context) {
+        val app = context.applicationContext
+        MimusicListenBackfill.resetOnSignOut()
+        stopSessionTicker(clearProvider = false)
+        MimusicPresence.reset()
+        _lastRemoteSession.value = null
+        lastSessionPushMs.set(0)
+        cloud(app).signOut()
+        invalidateRecapCaches()
+    }
+
+    /** Called after a successful MIMUSIC sign-in to refresh caches, Realtime and ticker. */
+    fun onSignedIn(context: Context) {
+        val app = context.applicationContext
+        invalidateRecapCaches()
+        val provider = synchronized(tickerLock) { tickerProvider }
+        if (provider != null) {
+            startSessionTicker(app, provider)
+        } else {
+            pullResume(app)
+        }
     }
 
     fun flush(context: Context) {

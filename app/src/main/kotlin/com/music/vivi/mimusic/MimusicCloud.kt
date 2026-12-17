@@ -2,7 +2,6 @@ package com.music.vivi.mimusic
 
 import android.content.Context
 import android.net.Uri
-import android.util.Base64
 import androidx.datastore.preferences.core.edit
 import com.music.vivi.constants.CloudRecapsKey
 import com.music.vivi.utils.dataStore
@@ -14,6 +13,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -21,8 +21,15 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.Instant
+import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -44,14 +51,57 @@ import timber.log.Timber
 /**
  * MIMUSIC Fase 1 cloud client (Supabase REST). YouTube cookies never leave the device.
  */
-class MimusicCloud(private val context: Context) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val http = HttpClient(OkHttp) {
-        install(ContentNegotiation) { json(json) }
+class MimusicCloud internal constructor(
+    private val store: Store,
+    private val http: HttpClient = defaultHttpClient(),
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) {
+    constructor(context: Context) : this(AndroidStore(context.applicationContext))
+
+    internal interface Store {
+        fun getString(key: String): String?
+        fun putString(key: String, value: String)
+        fun remove(key: String)
+        val outboxFile: File
+        fun cloudRecapsEnabled(): Boolean
+        suspend fun disableCloudRecaps()
     }
-    private val mutex = Mutex()
-    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val outboxFile get() = File(context.filesDir, OUTBOX)
+
+    private class AndroidStore(private val context: Context) : Store {
+        private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+        override fun getString(key: String): String? = prefs.getString(key, null)
+
+        override fun putString(key: String, value: String) {
+            prefs.edit().putString(key, value).apply()
+        }
+
+        override fun remove(key: String) {
+            prefs.edit().remove(key).apply()
+        }
+
+        override val outboxFile: File
+            get() = File(context.filesDir, OUTBOX)
+
+        override fun cloudRecapsEnabled(): Boolean =
+            context.dataStore.get(CloudRecapsKey, false)
+
+        override suspend fun disableCloudRecaps() {
+            context.dataStore.edit { prefs -> prefs[CloudRecapsKey] = false }
+        }
+    }
+
+    private val json = defaultJson
+    private val refreshMutex = Mutex()
+    private val flushMutex = Mutex()
+    private val outboxMutex = Mutex()
+    private val fileLock = Any()
+    private val sessionEpoch = AtomicLong(0)
+    private val outboxFile get() = store.outboxFile
+
+    internal fun closeHttp() {
+        runCatching { http.close() }
+    }
 
     data class Config(
         val supabaseUrl: String,
@@ -160,43 +210,46 @@ class MimusicCloud(private val context: Context) {
     )
 
     fun config(): Config? {
-        val url = prefs.getString(KEY_URL, null)?.trim()?.trimEnd('/') ?: return null
-        val anon = prefs.getString(KEY_ANON, null)?.trim().orEmpty()
+        val url = store.getString(KEY_URL)?.trim()?.trimEnd('/') ?: return null
+        val anon = store.getString(KEY_ANON)?.trim().orEmpty()
         if (url.isEmpty() || anon.isEmpty()) return null
-        return Config(url, anon, prefs.getString(KEY_GOOGLE, "")!!.trim())
+        return Config(url, anon, store.getString(KEY_GOOGLE).orEmpty().trim())
     }
 
     fun saveConfig(url: String, anon: String, googleClientId: String) {
-        prefs.edit()
-            .putString(KEY_URL, url.trim().trimEnd('/'))
-            .putString(KEY_ANON, anon.trim())
-            .putString(KEY_GOOGLE, googleClientId.trim())
-            .apply()
+        store.putString(KEY_URL, url.trim().trimEnd('/'))
+        store.putString(KEY_ANON, anon.trim())
+        store.putString(KEY_GOOGLE, googleClientId.trim())
     }
 
     fun tokens(): Tokens? {
-        val raw = prefs.getString(KEY_TOKENS, null) ?: return null
+        val raw = store.getString(KEY_TOKENS) ?: return null
         return runCatching { json.decodeFromString<Tokens>(raw) }.getOrNull()
     }
 
     fun signedIn(): Boolean = tokens() != null
 
     fun deviceId(): String {
-        val existing = prefs.getString(KEY_DEVICE_ID, null)?.trim().orEmpty()
+        val existing = store.getString(KEY_DEVICE_ID)?.trim().orEmpty()
         if (existing.isNotEmpty()) return existing
         val id = UUID.randomUUID().toString()
-        prefs.edit().putString(KEY_DEVICE_ID, id).apply()
+        store.putString(KEY_DEVICE_ID, id)
         Timber.tag(TAG).i("device_id created=%s label=%s", id, DEVICE_LABEL)
         return id
     }
 
     fun signOut() {
-        prefs.edit().remove(KEY_TOKENS).apply()
+        synchronized(fileLock) {
+            sessionEpoch.incrementAndGet()
+            store.remove(KEY_TOKENS)
+            deleteOutboxFilesLocked()
+        }
     }
 
     suspend fun completeGoogleIdToken(idToken: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val cfg = config() ?: error("MIMUSIC config missing")
+            val previousUserId = tokens()?.userId
             val body = buildJsonObject {
                 put("provider", "google")
                 put("id_token", idToken)
@@ -210,58 +263,67 @@ class MimusicCloud(private val context: Context) {
             }
             val text = res.bodyAsText()
             if (!res.status.isSuccess()) error("auth ${res.status}: $text")
-            storeTokenResponse(text)
+            refreshMutex.withLock {
+                val stored = storeTokenResponse(text)
+                if (previousUserId != null && stored.userId != null && previousUserId != stored.userId) {
+                    synchronized(fileLock) {
+                        sessionEpoch.incrementAndGet()
+                        deleteOutboxFilesLocked()
+                    }
+                }
+            }
             Timber.tag(TAG).i("signed in; flushing outbox")
-            flushUnlocked()
+            flush()
         }
     }
 
-    suspend fun pushSession(session: PendingSession): Boolean = mutex.withLock {
+    suspend fun pushSession(session: PendingSession): Boolean {
+        val epoch = sessionEpoch.get()
         val cfg = config()
         if (cfg == null || tokens() == null) {
             Timber.tag(TAG).w("session push queued (not signed in or config missing)")
-            queueSession(session)
+            queueSession(session, expectedEpoch = epoch)
             return false
         }
-        return runCatching {
-            val access = ensureFreshAccess(cfg)
-            val accepted = rpcUpsert(cfg, access, session)
-            if (!accepted) dropSessionIfNotNewer(session)
+        return try {
+            val accepted = rpcUpsert(cfg, session)
+            if (!accepted) dropSessionIfNotNewer(session, expectedEpoch = epoch)
             else Timber.tag(TAG).d("session upsert ok video=%s pos=%d", session.videoId, session.positionMs)
             accepted
-        }.getOrElse {
-            Timber.tag(TAG).w(it, "session push failed; queued")
-            queueSession(session)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Timber.tag(TAG).w(e, "session push failed; queued")
+            queueSession(session, expectedEpoch = epoch)
             false
         }
     }
 
-    suspend fun enqueueOrSendEvent(draft: ListenEventDraft): Unit {
-        mutex.withLock {
-            val cfg = config()
-            if (cfg == null || tokens() == null) {
-                Timber.tag(TAG).w("event queued (not signed in)")
-                queueEvent(draft)
-                return
-            }
-            runCatching {
-                val access = ensureFreshAccess(cfg)
-                insertEvent(cfg, access, draft)
-                Timber.tag(TAG).d("listen_event ok id=%s playedMs=%d", draft.id, draft.playedMs)
-            }.onFailure {
-                if (it is PermanentListenInsertException) {
-                    Timber.tag(TAG).e(it, "listen_event permanent failure; not queued")
-                } else {
-                    Timber.tag(TAG).w(it, "event push failed; queued")
-                    queueEvent(draft)
-                }
-            }
+    suspend fun enqueueOrSendEvent(draft: ListenEventDraft) {
+        val epoch = sessionEpoch.get()
+        val cfg = config()
+        if (cfg == null || tokens() == null) {
+            Timber.tag(TAG).w("event queued (not signed in)")
+            queueEvent(draft, expectedEpoch = epoch)
+            return
+        }
+        try {
+            insertEvent(cfg, draft)
+            Timber.tag(TAG).d("listen_event ok id=%s playedMs=%d", draft.id, draft.playedMs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PermanentListenInsertException) {
+            Timber.tag(TAG).e(e, "listen_event permanent failure; not queued")
+        } catch (e: Throwable) {
+            Timber.tag(TAG).w(e, "event push failed; queued")
+            queueEvent(draft, expectedEpoch = epoch)
         }
     }
 
-    suspend fun flush(): Unit = mutex.withLock { flushUnlocked() }
+    suspend fun flush(): Unit = flushMutex.withLock { flushLocked() }
 
-    private suspend fun flushUnlocked() {
+    private suspend fun flushLocked() {
+        val epoch = sessionEpoch.get()
         val cfg = config() ?: run {
             Timber.tag(TAG).w("flush skipped: no config")
             return
@@ -270,76 +332,163 @@ class MimusicCloud(private val context: Context) {
             Timber.tag(TAG).w("flush skipped: not signed in")
             return
         }
-        val access = runCatching { ensureFreshAccess(cfg) }.getOrElse {
-            Timber.tag(TAG).w(it, "flush aborted: cannot refresh token")
+        try {
+            ensureFreshAccess(cfg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Timber.tag(TAG).w(e, "flush aborted: cannot refresh token")
             return
         }
-        val box = readOutbox()
+        val box = outboxMutex.withLock {
+            if (sessionEpoch.get() != epoch) return
+            readOutboxUnlocked()
+        }
+        if (box.session == null && box.events.isEmpty()) return
         Timber.tag(TAG).i(
             "flush start session=%s events=%d",
             box.session != null,
             box.events.size,
         )
-        var session = box.session
-        session?.let { s ->
-            runCatching { rpcUpsert(cfg, access, s) }
-                .onSuccess {
-                    session = null
-                    Timber.tag(TAG).i("flush session ok")
-                }
-                .onFailure { Timber.tag(TAG).w(it, "flush session failed") }
+
+        var sessionDone = false
+        val flushedSession = box.session
+        flushedSession?.let { s ->
+            if (sessionEpoch.get() != epoch) return
+            try {
+                rpcUpsert(cfg, s)
+                sessionDone = true
+                Timber.tag(TAG).i("flush session ok")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Timber.tag(TAG).w(e, "flush session failed")
+            }
         }
-        val kept = mutableListOf<ListenEventDraft>()
+
+        val removedEventIds = HashSet<String>(box.events.size)
         for (ev in box.events) {
-            runCatching { insertEvent(cfg, access, ev) }
-                .onFailure {
-                    if (it is PermanentListenInsertException) {
-                        Timber.tag(TAG).e(it, "flush event permanent failure id=%s; dropping", ev.id)
-                    } else {
-                        Timber.tag(TAG).w(it, "flush event failed id=%s", ev.id)
-                        kept += ev
-                    }
-                }
+            if (sessionEpoch.get() != epoch) return
+            try {
+                insertEvent(cfg, ev)
+                removedEventIds += ev.id
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PermanentListenInsertException) {
+                Timber.tag(TAG).e(e, "flush event permanent failure id=%s; dropping", ev.id)
+                removedEventIds += ev.id
+            } catch (e: Throwable) {
+                Timber.tag(TAG).w(e, "flush event failed id=%s", ev.id)
+            }
         }
-        writeOutbox(Outbox(session = session, events = kept))
+
+        // Merge under outboxMutex so events/sessions enqueued concurrently during flush are preserved.
+        outboxMutex.withLock {
+            if (sessionEpoch.get() != epoch) return
+            val current = readOutboxUnlocked()
+            val nextSession = if (
+                sessionDone &&
+                flushedSession != null &&
+                current.session?.clientUpdatedAtMs == flushedSession.clientUpdatedAtMs
+            ) {
+                null
+            } else {
+                current.session
+            }
+            val nextEvents = if (removedEventIds.isEmpty()) {
+                current.events
+            } else {
+                current.events.filterNot { it.id in removedEventIds }
+            }
+            writeOutboxUnlocked(Outbox(session = nextSession, events = nextEvents), expectedEpoch = epoch)
+        }
     }
 
     suspend fun fetchLastSession(): LastSession? = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val cfg = config() ?: return@withLock null
-            if (tokens() == null) return@withLock null
-            runCatching {
-                val access = ensureFreshAccess(cfg)
-                val res = http.get("${cfg.supabaseUrl}/rest/v1/last_session?select=*&limit=1") {
+        val cfg = config() ?: return@withContext null
+        if (tokens() == null) return@withContext null
+        try {
+            val (status, text) = authedRequest(cfg, "fetch last_session") { access ->
+                http.get("${cfg.supabaseUrl}/rest/v1/last_session?select=*&limit=1") {
                     header("apikey", cfg.anonKey)
                     header("Authorization", "Bearer $access")
                 }
-                val text = res.bodyAsText()
-                if (!res.status.isSuccess()) error("fetch last_session ${res.status}: $text")
-                val arr = json.parseToJsonElement(text) as? JsonArray ?: return@runCatching null
-                if (arr.isEmpty()) null else json.decodeFromJsonElement<LastSession>(arr.first())
-            }.onFailure { Timber.tag(TAG).w(it, "fetchLastSession failed") }.getOrNull()
+            }
+            if (!status.isSuccess()) error("fetch last_session $status: $text")
+            val arr = json.parseToJsonElement(text) as? JsonArray ?: return@withContext null
+            if (arr.isEmpty()) null else json.decodeFromJsonElement<LastSession>(arr.first())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Timber.tag(TAG).w(e, "fetchLastSession failed")
+            null
         }
+    }
+
+    private data class AuthedHttpResult(
+        val status: HttpStatusCode,
+        val body: String,
+    )
+
+    /**
+     * Runs an authenticated REST/RPC call with proactive expiry refresh and 1 automatic retry
+     * after a single-flight refresh when Supabase returns HTTP 401.
+     */
+    private suspend fun authedRequest(
+        cfg: Config,
+        label: String,
+        call: suspend (accessToken: String) -> HttpResponse,
+    ): AuthedHttpResult {
+        val initialAccess = ensureFreshAccess(cfg)
+        var res = call(initialAccess)
+        var text = res.bodyAsText()
+        if (res.status == HttpStatusCode.Unauthorized) {
+            Timber.tag(TAG).w("%s 401; refreshing and retrying", label)
+            val refreshed = try {
+                refreshAccessSingleFlight(cfg, failedOrStaleAccess = initialAccess)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                error("$label 401 (refresh failed: ${e.message}): $text")
+            }
+            res = call(refreshed)
+            text = res.bodyAsText()
+        }
+        return AuthedHttpResult(res.status, text)
     }
 
     /** Refresh when JWT is within 60s of expiry (or already expired). */
     private suspend fun ensureFreshAccess(cfg: Config): String {
         val tok = tokens() ?: error("not signed in")
         val exp = tok.expiresAt ?: jwtExp(tok.accessToken)
-        val now = System.currentTimeMillis() / 1000
+        val now = nowMs() / 1000
         if (exp == null || exp > now + 60) {
             return tok.accessToken
         }
-        if (tok.refreshToken.isEmpty()) {
-            Timber.tag(TAG).e("access token expired and no refresh_token; sign in again")
-            error("token expired; re-sign in")
-        }
-        Timber.tag(TAG).i("refreshing access token (exp=%s now=%s)", exp, now)
-        refreshNow(cfg, tok.refreshToken)
-        return tokens()?.accessToken ?: error("refresh cleared tokens")
+        Timber.tag(TAG).i("access token near/past expiry (exp=%s now=%s); refreshing", exp, now)
+        return refreshAccessSingleFlight(cfg, failedOrStaleAccess = tok.accessToken)
     }
 
-    private suspend fun refreshNow(cfg: Config, refresh: String) {
+    /**
+     * Single-flight token refresh serialized by [refreshMutex]: if another caller already rotated
+     * the access token while we waited for the lock, reuse the new token without refreshing again.
+     */
+    private suspend fun refreshAccessSingleFlight(cfg: Config, failedOrStaleAccess: String): String =
+        refreshMutex.withLock {
+            val current = tokens() ?: error("not signed in")
+            if (current.accessToken != failedOrStaleAccess && current.accessToken.isNotEmpty()) {
+                return@withLock current.accessToken
+            }
+            if (current.refreshToken.isEmpty()) {
+                Timber.tag(TAG).e("access token expired and no refresh_token; sign in again")
+                error("token expired; re-sign in")
+            }
+            refreshNowUnlocked(cfg, current.refreshToken)
+            tokens()?.accessToken ?: error("refresh cleared tokens")
+        }
+
+    private suspend fun refreshNowUnlocked(cfg: Config, refresh: String) {
+        val epoch = sessionEpoch.get()
         val body = buildJsonObject { put("refresh_token", refresh) }
         val res = http.post("${cfg.supabaseUrl}/auth/v1/token?grant_type=refresh_token") {
             header("apikey", cfg.anonKey)
@@ -352,11 +501,15 @@ class MimusicCloud(private val context: Context) {
             Timber.tag(TAG).e("refresh failed status=%s", res.status)
             error("refresh ${res.status}: $text")
         }
+        if (sessionEpoch.get() != epoch) {
+            Timber.tag(TAG).i("discarding refresh response after signOut/account change")
+            error("signed out during refresh")
+        }
         storeTokenResponse(text, previousRefresh = refresh)
         Timber.tag(TAG).i("token refreshed")
     }
 
-    private fun storeTokenResponse(text: String, previousRefresh: String? = null) {
+    private fun storeTokenResponse(text: String, previousRefresh: String? = null): Tokens {
         val obj = json.parseToJsonElement(text) as JsonObject
         val access = obj["access_token"]!!.jsonPrimitive.content
         val refresh = obj["refresh_token"]?.jsonPrimitive?.content
@@ -365,17 +518,17 @@ class MimusicCloud(private val context: Context) {
         val userId = (obj["user"] as? JsonObject)?.get("id")?.jsonPrimitive?.content
             ?: jwtSub(access)
         val expiresIn = obj["expires_in"]?.jsonPrimitive?.content?.toLongOrNull()
-        val expiresAt = expiresIn?.let { (System.currentTimeMillis() / 1000) + it }
+        val expiresAt = expiresIn?.let { (nowMs() / 1000) + it }
             ?: jwtExp(access)
-        prefs.edit()
-            .putString(KEY_TOKENS, json.encodeToString(Tokens(access, refresh, userId, expiresAt)))
-            .apply()
+        val stored = Tokens(access, refresh, userId, expiresAt)
+        store.putString(KEY_TOKENS, json.encodeToString(stored))
         if (refresh.isEmpty()) {
             Timber.tag(TAG).w("session stored without refresh_token")
         }
+        return stored
     }
 
-    private suspend fun rpcUpsert(cfg: Config, access: String, s: PendingSession): Boolean {
+    private suspend fun rpcUpsert(cfg: Config, s: PendingSession): Boolean {
         val body = buildJsonObject {
             put("p_video_id", s.videoId)
             put("p_title", s.title)
@@ -387,62 +540,38 @@ class MimusicCloud(private val context: Context) {
             put("p_device_label", s.deviceLabel)
             put("p_client_updated_at", Instant.ofEpochMilli(s.clientUpdatedAtMs).toString())
         }
-        suspend fun once(token: String) = http.post("${cfg.supabaseUrl}/rest/v1/rpc/upsert_last_session") {
-            header("apikey", cfg.anonKey)
-            header("Authorization", "Bearer $token")
-            contentType(ContentType.Application.Json)
-            setBody(body)
+        val (status, text) = authedRequest(cfg, "upsert_last_session") { token ->
+            http.post("${cfg.supabaseUrl}/rest/v1/rpc/upsert_last_session") {
+                header("apikey", cfg.anonKey)
+                header("Authorization", "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
         }
-        var res = once(access)
-        var text = res.bodyAsText()
-        if (res.status == HttpStatusCode.Unauthorized) {
-            Timber.tag(TAG).w("upsert_last_session 401; refreshing and retrying")
-            val refresh = tokens()?.refreshToken.orEmpty()
-            if (refresh.isEmpty()) error("rpc 401: $text")
-            refreshNow(cfg, refresh)
-            res = once(tokens()?.accessToken ?: error("no access after refresh"))
-            text = res.bodyAsText()
-        }
-        if (!res.status.isSuccess()) {
-            Timber.tag(TAG).e("upsert_last_session status=%s", res.status)
-            error("rpc ${res.status}: $text")
+        if (!status.isSuccess()) {
+            Timber.tag(TAG).e("upsert_last_session status=%s", status)
+            error("rpc $status: $text")
         }
         return text.trim() == "true"
     }
 
-    private suspend fun insertEvent(cfg: Config, access: String, d: ListenEventDraft) {
-        val userId = jwtSub(access) ?: error("no sub in JWT")
+    private suspend fun insertEvent(cfg: Config, d: ListenEventDraft) {
         val includeMeta = cloudRecapsEnabled()
 
-        suspend fun postOnce(token: String, withMeta: Boolean): Pair<HttpStatusCode, String> {
-            val row = buildListenEventRow(userId, d, withMeta)
-            var res = http.post("${cfg.supabaseUrl}/rest/v1/listen_events") {
-                header("apikey", cfg.anonKey)
-                header("Authorization", "Bearer $token")
-                header("Prefer", "resolution=ignore-duplicates,return=minimal")
-                contentType(ContentType.Application.Json)
-                setBody(listOf(row))
-            }
-            var text = res.bodyAsText()
-            if (res.status == HttpStatusCode.Unauthorized) {
-                Timber.tag(TAG).w("listen_events 401; refreshing and retrying")
-                val refresh = tokens()?.refreshToken.orEmpty()
-                if (refresh.isEmpty()) error("insert 401: $text")
-                refreshNow(cfg, refresh)
-                res = http.post("${cfg.supabaseUrl}/rest/v1/listen_events") {
+        suspend fun postOnce(withMeta: Boolean): AuthedHttpResult =
+            authedRequest(cfg, "listen_events") { token ->
+                val userId = jwtSub(token) ?: tokens()?.userId ?: error("no sub in JWT")
+                val row = buildListenEventRow(userId, d, withMeta)
+                http.post("${cfg.supabaseUrl}/rest/v1/listen_events") {
                     header("apikey", cfg.anonKey)
-                    header("Authorization", "Bearer ${tokens()?.accessToken ?: error("no access after refresh")}")
+                    header("Authorization", "Bearer $token")
                     header("Prefer", "resolution=ignore-duplicates,return=minimal")
                     contentType(ContentType.Application.Json)
                     setBody(listOf(row))
                 }
-                text = res.bodyAsText()
             }
-            return res.status to text
-        }
 
-        var token = access
-        val (status, text) = postOnce(token, includeMeta)
+        val (status, text) = postOnce(includeMeta)
         if (status == HttpStatusCode.Conflict || status.isSuccess()) {
             return
         }
@@ -452,8 +581,7 @@ class MimusicCloud(private val context: Context) {
                 "listen_events unknown column; retrying once without new fields: %s",
                 text.take(200),
             )
-            token = tokens()?.accessToken ?: access
-            val (retryStatus, retryText) = postOnce(token, withMeta = false)
+            val (retryStatus, retryText) = postOnce(withMeta = false)
             if (retryStatus == HttpStatusCode.Conflict || retryStatus.isSuccess()) {
                 Timber.tag(TAG).i("schema viejo, desactivo cloudRecaps")
                 disableCloudRecaps()
@@ -470,11 +598,11 @@ class MimusicCloud(private val context: Context) {
         error("insert $status: $text")
     }
 
-    fun cloudRecapsEnabled(): Boolean =
-        context.dataStore.get(CloudRecapsKey, false)
+    fun cloudRecapsEnabled(): Boolean = store.cloudRecapsEnabled()
 
     private suspend fun disableCloudRecaps() {
-        context.dataStore.edit { prefs -> prefs[CloudRecapsKey] = false }
+        store.disableCloudRecaps()
+        MimusicSync.invalidateRecapCaches()
     }
 
     private fun isUnknownColumnError(body: String): Boolean {
@@ -487,13 +615,13 @@ class MimusicCloud(private val context: Context) {
             )
     }
 
-    suspend fun pushPresence(draft: PresenceDraft): Boolean = mutex.withLock {
+    suspend fun pushPresence(draft: PresenceDraft): Boolean {
         val cfg = config() ?: return false
         if (tokens() == null) return false
-        return runCatching {
-            val access = ensureFreshAccess(cfg)
+        return try {
+            val resolvedDeviceId = draft.deviceId.ifEmpty { deviceId() }
             val body = buildJsonObject {
-                put("p_device_id", draft.deviceId.ifEmpty { deviceId() })
+                put("p_device_id", resolvedDeviceId)
                 put("p_device_label", draft.deviceLabel)
                 put("p_video_id", draft.videoId?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("p_title", draft.title?.let { JsonPrimitive(it) } ?: JsonNull)
@@ -505,109 +633,127 @@ class MimusicCloud(private val context: Context) {
                 put("p_context_id", draft.contextId?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("p_client_updated_at", Instant.ofEpochMilli(draft.clientUpdatedAtMs).toString())
             }
-            val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/upsert_device_presence") {
-                header("apikey", cfg.anonKey)
-                header("Authorization", "Bearer $access")
-                contentType(ContentType.Application.Json)
-                setBody(body)
+            val (status, text) = authedRequest(cfg, "upsert_device_presence") { access ->
+                http.post("${cfg.supabaseUrl}/rest/v1/rpc/upsert_device_presence") {
+                    header("apikey", cfg.anonKey)
+                    header("Authorization", "Bearer $access")
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
             }
-            val text = res.bodyAsText()
-            if (!res.status.isSuccess()) {
-                Timber.tag(TAG).e("upsert_device_presence status=%s", res.status)
-                error("presence ${res.status}: $text")
+            if (!status.isSuccess()) {
+                Timber.tag(TAG).e("upsert_device_presence status=%s", status)
+                error("presence $status: $text")
             }
             val accepted = text.trim() == "true"
             Timber.tag(TAG).i(
                 "upsert_device_presence accepted=%s device_id=%s playing=%s video=%s pos=%d",
                 accepted,
-                draft.deviceId.ifEmpty { deviceId() },
+                resolvedDeviceId,
                 draft.isPlaying,
                 draft.videoId,
                 draft.positionMs,
             )
             accepted
-        }.getOrElse {
-            Timber.tag(TAG).w(it, "upsert_device_presence failed")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Timber.tag(TAG).w(e, "upsert_device_presence failed")
             false
         }
     }
 
-    suspend fun fetchPresence(): List<DevicePresence> = mutex.withLock {
+    suspend fun fetchPresence(): List<DevicePresence> {
         val cfg = config() ?: return emptyList()
         if (tokens() == null) return emptyList()
-        runCatching {
-            val access = ensureFreshAccess(cfg)
-            val res = http.get("${cfg.supabaseUrl}/rest/v1/device_presence?select=*") {
-                header("apikey", cfg.anonKey)
-                header("Authorization", "Bearer $access")
+        return try {
+            val (status, text) = authedRequest(cfg, "fetch presence") { access ->
+                http.get("${cfg.supabaseUrl}/rest/v1/device_presence?select=*") {
+                    header("apikey", cfg.anonKey)
+                    header("Authorization", "Bearer $access")
+                }
             }
-            val text = res.bodyAsText()
-            if (!res.status.isSuccess()) error("fetch presence ${res.status}: $text")
-            val arr = json.parseToJsonElement(text) as? JsonArray ?: return@runCatching emptyList()
+            if (!status.isSuccess()) error("fetch presence $status: $text")
+            val arr = json.parseToJsonElement(text) as? JsonArray ?: return emptyList()
             arr.map { json.decodeFromJsonElement<DevicePresence>(it) }
-        }.onFailure { Timber.tag(TAG).w(it, "fetchPresence failed") }.getOrDefault(emptyList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Timber.tag(TAG).w(e, "fetchPresence failed")
+            emptyList()
+        }
     }
 
-    suspend fun requestPause(otherDeviceId: String): Boolean = mutex.withLock {
+    suspend fun requestPause(otherDeviceId: String): Boolean {
         val cfg = config() ?: return false
         if (tokens() == null) return false
-        runCatching {
-            val access = ensureFreshAccess(cfg)
+        return try {
             val body = buildJsonObject { put("p_device_id", otherDeviceId) }
-            val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/request_pause") {
-                header("apikey", cfg.anonKey)
-                header("Authorization", "Bearer $access")
-                contentType(ContentType.Application.Json)
-                setBody(body)
+            val (status, text) = authedRequest(cfg, "request_pause") { access ->
+                http.post("${cfg.supabaseUrl}/rest/v1/rpc/request_pause") {
+                    header("apikey", cfg.anonKey)
+                    header("Authorization", "Bearer $access")
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
             }
-            val text = res.bodyAsText()
-            if (!res.status.isSuccess()) error("request_pause ${res.status}: $text")
+            if (!status.isSuccess()) error("request_pause $status: $text")
             val accepted = text.trim() == "true"
             Timber.tag(TAG).i("request_pause sent target_device_id=%s accepted=%s", otherDeviceId, accepted)
             accepted
-        }.onFailure { Timber.tag(TAG).w(it, "request_pause failed") }.getOrDefault(false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Timber.tag(TAG).w(e, "request_pause failed")
+            false
+        }
     }
 
     /**
      * Batch ingest for backfill. [events] JSON array items use snake_case keys matching the RPC.
      * Returns number of newly inserted rows.
      */
-    suspend fun ingestListenEvents(events: kotlinx.serialization.json.JsonArray): Int = mutex.withLock {
+    suspend fun ingestListenEvents(events: kotlinx.serialization.json.JsonArray): Int {
         val cfg = config() ?: error("no config")
         if (tokens() == null) error("not signed in")
-        val access = ensureFreshAccess(cfg)
         val body = buildJsonObject { put("p_events", events) }
-        val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/ingest_listen_events") {
-            header("apikey", cfg.anonKey)
-            header("Authorization", "Bearer $access")
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-        val text = res.bodyAsText()
-        if (!res.status.isSuccess()) {
-            if (res.status == HttpStatusCode.BadRequest && isUnknownColumnError(text)) {
-                throw PermanentListenInsertException("ingest unknown column: ${text.take(120)}")
-            }
-            error("ingest_listen_events ${res.status}: $text")
-        }
-        text.trim().toIntOrNull() ?: 0
-    }
-
-    suspend fun statsBounds(): JsonObject? = mutex.withLock {
-        val cfg = config() ?: return null
-        if (tokens() == null) return null
-        runCatching {
-            val access = ensureFreshAccess(cfg)
-            val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/stats_bounds") {
+        val (status, text) = authedRequest(cfg, "ingest_listen_events") { access ->
+            http.post("${cfg.supabaseUrl}/rest/v1/rpc/ingest_listen_events") {
                 header("apikey", cfg.anonKey)
                 header("Authorization", "Bearer $access")
                 contentType(ContentType.Application.Json)
-                setBody(buildJsonObject { })
+                setBody(body)
             }
-            val text = res.bodyAsText()
-            if (!res.status.isSuccess()) error("stats_bounds ${res.status}: $text")
+        }
+        if (!status.isSuccess()) {
+            if (status == HttpStatusCode.BadRequest && isUnknownColumnError(text)) {
+                throw PermanentListenInsertException("ingest unknown column: ${text.take(120)}")
+            }
+            error("ingest_listen_events $status: $text")
+        }
+        return text.trim().toIntOrNull() ?: 0
+    }
+
+    suspend fun statsBounds(): JsonObject? {
+        val cfg = config() ?: return null
+        if (tokens() == null) return null
+        return try {
+            val (status, text) = authedRequest(cfg, "stats_bounds") { access ->
+                http.post("${cfg.supabaseUrl}/rest/v1/rpc/stats_bounds") {
+                    header("apikey", cfg.anonKey)
+                    header("Authorization", "Bearer $access")
+                    contentType(ContentType.Application.Json)
+                    setBody(buildJsonObject { })
+                }
+            }
+            if (!status.isSuccess()) error("stats_bounds $status: $text")
             json.parseToJsonElement(text) as? JsonObject
-        }.onFailure { Timber.tag(TAG).w(it, "stats_bounds failed") }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Timber.tag(TAG).w(e, "stats_bounds failed")
+            null
+        }
     }
 
     suspend fun statsSummary(
@@ -615,27 +761,32 @@ class MimusicCloud(private val context: Context) {
         toDate: String,
         tz: String,
         excludeVideos: Boolean,
-    ): JsonObject? = mutex.withLock {
+    ): JsonObject? {
         val cfg = config() ?: return null
         if (tokens() == null) return null
-        runCatching {
-            val access = ensureFreshAccess(cfg)
+        return try {
             val body = buildJsonObject {
                 put("p_from", fromDate)
                 put("p_to", toDate)
                 put("p_tz", tz)
                 put("p_exclude_videos", excludeVideos)
             }
-            val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/stats_summary") {
-                header("apikey", cfg.anonKey)
-                header("Authorization", "Bearer $access")
-                contentType(ContentType.Application.Json)
-                setBody(body)
+            val (status, text) = authedRequest(cfg, "stats_summary") { access ->
+                http.post("${cfg.supabaseUrl}/rest/v1/rpc/stats_summary") {
+                    header("apikey", cfg.anonKey)
+                    header("Authorization", "Bearer $access")
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
             }
-            val text = res.bodyAsText()
-            if (!res.status.isSuccess()) error("stats_summary ${res.status}: $text")
+            if (!status.isSuccess()) error("stats_summary $status: $text")
             json.parseToJsonElement(text) as? JsonObject
-        }.onFailure { Timber.tag(TAG).w(it, "stats_summary failed") }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Timber.tag(TAG).w(e, "stats_summary failed")
+            null
+        }
     }
 
     suspend fun statsTop(
@@ -648,12 +799,11 @@ class MimusicCloud(private val context: Context) {
         excludeVideos: Boolean,
         useDeviceRpc: Boolean = false,
         deviceLabel: String? = null,
-    ): JsonArray? = mutex.withLock {
+    ): JsonArray? {
         val cfg = config() ?: return null
         if (tokens() == null) return null
         val rpc = if (useDeviceRpc) "stats_top_by_device" else "stats_top"
-        try {
-            val access = ensureFreshAccess(cfg)
+        return try {
             val body = buildJsonObject {
                 if (useDeviceRpc) put("p_device_label", deviceLabel?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("p_kind", kind)
@@ -664,21 +814,22 @@ class MimusicCloud(private val context: Context) {
                 put("p_offset", offset)
                 put("p_exclude_videos", excludeVideos)
             }
-            val res = http.post("${cfg.supabaseUrl}/rest/v1/rpc/$rpc") {
-                header("apikey", cfg.anonKey)
-                header("Authorization", "Bearer $access")
-                contentType(ContentType.Application.Json)
-                setBody(body)
+            val (status, text) = authedRequest(cfg, rpc) { access ->
+                http.post("${cfg.supabaseUrl}/rest/v1/rpc/$rpc") {
+                    header("apikey", cfg.anonKey)
+                    header("Authorization", "Bearer $access")
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
             }
-            val text = res.bodyAsText()
-            if (!res.status.isSuccess()) {
+            if (!status.isSuccess()) {
                 if (useDeviceRpc && missingDeviceRpc(text)) throw MissingDeviceRpc()
-                error("$rpc ${res.status}")
+                error("$rpc $status")
             }
             json.parseToJsonElement(text) as? JsonArray
         } catch (e: MissingDeviceRpc) {
             throw e
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Timber.tag(TAG).w(e, "$rpc failed")
@@ -687,54 +838,108 @@ class MimusicCloud(private val context: Context) {
     }
 
     /** Fresh access token for Realtime (caller must not log it). */
-    suspend fun accessTokenForRealtime(): String? = mutex.withLock {
+    suspend fun accessTokenForRealtime(): String? {
         val cfg = config() ?: return null
         if (tokens() == null) return null
-        runCatching { ensureFreshAccess(cfg) }.getOrNull()
+        return try {
+            ensureFreshAccess(cfg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun anonKey(): String? = config()?.anonKey
     fun supabaseUrl(): String? = config()?.supabaseUrl
 
-    private fun queueSession(s: PendingSession) {
-        val box = readOutbox()
+    private suspend fun queueSession(s: PendingSession, expectedEpoch: Long? = null) = outboxMutex.withLock {
+        if (expectedEpoch != null && sessionEpoch.get() != expectedEpoch) return@withLock
+        val box = readOutboxUnlocked()
         val next = when {
             box.session != null && box.session.clientUpdatedAtMs > s.clientUpdatedAtMs -> box
             else -> box.copy(session = s)
         }
-        writeOutbox(next)
+        writeOutboxUnlocked(next, expectedEpoch = expectedEpoch)
     }
 
-    private fun dropSessionIfNotNewer(s: PendingSession) {
-        val box = readOutbox()
+    private suspend fun dropSessionIfNotNewer(s: PendingSession, expectedEpoch: Long? = null) = outboxMutex.withLock {
+        if (expectedEpoch != null && sessionEpoch.get() != expectedEpoch) return@withLock
+        val box = readOutboxUnlocked()
         if (box.session?.clientUpdatedAtMs == s.clientUpdatedAtMs) {
-            writeOutbox(box.copy(session = null))
+            writeOutboxUnlocked(box.copy(session = null), expectedEpoch = expectedEpoch)
         }
     }
 
-    private fun queueEvent(d: ListenEventDraft) {
-        val box = readOutbox()
-        if (box.events.any { it.id == d.id }) return
-        writeOutbox(box.copy(events = (box.events + d).takeLast(2000)))
+    private suspend fun queueEvent(d: ListenEventDraft, expectedEpoch: Long? = null) = outboxMutex.withLock {
+        if (expectedEpoch != null && sessionEpoch.get() != expectedEpoch) return@withLock
+        val box = readOutboxUnlocked()
+        if (box.events.any { it.id == d.id }) return@withLock
+        writeOutboxUnlocked(box.copy(events = (box.events + d).takeLast(2000)), expectedEpoch = expectedEpoch)
     }
 
-    private fun readOutbox(): Outbox =
-        runCatching { json.decodeFromString<Outbox>(outboxFile.readText()) }.getOrDefault(Outbox())
+    private fun readOutboxUnlocked(): Outbox = synchronized(fileLock) {
+        val target = outboxFile
+        if (!target.exists()) return Outbox()
+        runCatching { json.decodeFromString<Outbox>(target.readText()) }.getOrDefault(Outbox())
+    }
 
-    private fun writeOutbox(o: Outbox) {
-        outboxFile.writeText(json.encodeToString(o))
+    private fun writeOutboxUnlocked(o: Outbox, expectedEpoch: Long? = null) {
+        synchronized(fileLock) {
+            if (expectedEpoch != null && sessionEpoch.get() != expectedEpoch) return
+            val target = outboxFile
+            target.parentFile?.mkdirs()
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            val bytes = json.encodeToString(o).toByteArray(Charsets.UTF_8)
+            try {
+                FileOutputStream(tmp).use { fos ->
+                    fos.write(bytes)
+                    fos.flush()
+                    runCatching { fos.fd.sync() }
+                }
+                try {
+                    Files.move(
+                        tmp.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(
+                        tmp.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }
+            } catch (e: Throwable) {
+                runCatching { tmp.delete() }
+                throw e
+            }
+        }
+    }
+
+    private fun deleteOutboxFilesLocked() {
+        val target = outboxFile
+        runCatching { target.delete() }
+        runCatching { File(target.parentFile, "${target.name}.tmp").delete() }
     }
 
     companion object {
         private const val TAG = "MIMUSIC"
         private const val PREFS = "mimusic_cloud"
-        private const val OUTBOX = "mimusic_outbox.json"
+        const val OUTBOX = "mimusic_outbox.json"
         private const val KEY_URL = "url"
         private const val KEY_ANON = "anon"
         private const val KEY_GOOGLE = "google_client"
         private const val KEY_TOKENS = "tokens"
         private const val KEY_DEVICE_ID = "device_id"
         const val DEVICE_LABEL = "Cel"
+
+        private val defaultJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+        private fun defaultHttpClient(): HttpClient = HttpClient(OkHttp) {
+            install(ContentNegotiation) { json(defaultJson) }
+        }
 
         /** Columns present only when cloudRecaps / fase3 schema is active. */
         val CLOUD_RECAPS_LISTEN_COLUMNS: Set<String> = setOf(
@@ -781,7 +986,7 @@ class MimusicCloud(private val context: Context) {
             val pad = (4 - payload.length % 4) % 4
             val padded = payload + "=".repeat(pad)
             val raw = runCatching {
-                Base64.decode(padded, Base64.URL_SAFE or Base64.NO_WRAP)
+                Base64.getUrlDecoder().decode(padded)
             }.getOrNull() ?: return null
             val obj = runCatching {
                 Json.parseToJsonElement(raw.decodeToString()) as JsonObject
@@ -836,7 +1041,7 @@ class MimusicCloud(private val context: Context) {
             val pad = (4 - payload.length % 4) % 4
             val padded = payload + "=".repeat(pad)
             val raw = runCatching {
-                Base64.decode(padded, Base64.URL_SAFE or Base64.NO_WRAP)
+                Base64.getUrlDecoder().decode(padded)
             }.getOrNull() ?: return null
             val obj = runCatching {
                 Json.parseToJsonElement(raw.decodeToString()) as JsonObject
