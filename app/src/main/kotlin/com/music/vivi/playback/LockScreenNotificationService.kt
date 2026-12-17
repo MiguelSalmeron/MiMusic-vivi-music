@@ -18,6 +18,7 @@ import android.service.notification.StatusBarNotification
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import timber.log.Timber
 
 /**
  * Optional privacy-preserving NotificationListenerService that exposes only the count of
@@ -112,7 +113,8 @@ class LockScreenNotificationService : NotificationListenerService() {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(intent)
                     return
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    Timber.w(error, "Could not open notification access settings")
                 }
             }
         }
