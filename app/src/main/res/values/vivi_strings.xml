@@ -340,8 +340,8 @@
     <string name="lock_screen_battery_permission">Unrestricted battery usage</string>
     <string name="lock_screen_battery_permission_desc">Prevents MIUI from closing the music service when the screen is off.</string>
     <string name="lock_screen_notif_indicator">Discrete notification badge</string>
-    <string name="lock_screen_notif_indicator_on">Active · Shows pending count below the player without interrupting music.</string>
-    <string name="lock_screen_notif_indicator_off">Optional · Enable Notification access to show pending notification count.</string>
+    <string name="lock_screen_notif_indicator_on">Active · Counts pending notifications only; never reads their content.</string>
+    <string name="lock_screen_notif_indicator_off">Off by default · Counts notifications only; never reads their content. Requires notification access.</string>
     <string name="lock_screen_notif_single">1 notification</string>
     <string name="lock_screen_notif_plural">%d notifications</string>
 
