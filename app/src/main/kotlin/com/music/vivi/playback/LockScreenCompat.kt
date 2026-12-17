@@ -2,6 +2,8 @@ package com.music.vivi.playback
 
 import android.app.AppOpsManager
 import android.os.Build
+import com.music.vivi.widget.MusicWidgetReceiver
+import com.music.vivi.widget.TurntableWidgetReceiver
 
 internal fun canUseShowWhenLockedApi(sdkInt: Int): Boolean =
     sdkInt >= Build.VERSION_CODES.O_MR1
@@ -35,6 +37,19 @@ internal fun lockScreenLaunchThrottleAllows(nowElapsedMs: Long, lastLaunchMs: Lo
     lastLaunchMs == 0L || nowElapsedMs - lastLaunchMs >= LOCK_SCREEN_LAUNCH_THROTTLE_MS
 
 internal const val LOCK_SCREEN_LAUNCH_THROTTLE_MS = 300L
+
+internal const val WIDGET_ACTION_PREFIX = "com.music.vivi.widget."
+
+internal fun isAllowedMusicServiceAction(action: String?): Boolean = when (action) {
+    MusicWidgetReceiver.ACTION_PLAY_PAUSE,
+    MusicWidgetReceiver.ACTION_LIKE,
+    MusicWidgetReceiver.ACTION_NEXT,
+    MusicWidgetReceiver.ACTION_PREVIOUS,
+    MusicWidgetReceiver.ACTION_UPDATE_WIDGET,
+    TurntableWidgetReceiver.ACTION_UPDATE_TURNTABLE_WIDGET,
+    -> true
+    else -> false
+}
 
 internal data class LockScreenLayoutMetrics(
     val coverSizeDp: Float,

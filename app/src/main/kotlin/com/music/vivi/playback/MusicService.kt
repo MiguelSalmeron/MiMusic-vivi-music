@@ -3560,40 +3560,36 @@ class MusicService :
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        val isWidgetAction = action == MusicWidgetReceiver.ACTION_PLAY_PAUSE ||
-            action == MusicWidgetReceiver.ACTION_LIKE ||
-            action == MusicWidgetReceiver.ACTION_NEXT ||
-            action == MusicWidgetReceiver.ACTION_PREVIOUS ||
-            action == MusicWidgetReceiver.ACTION_UPDATE_WIDGET ||
-            action == TurntableWidgetReceiver.ACTION_UPDATE_TURNTABLE_WIDGET
-        if (isWidgetAction && intent.getStringExtra(EXTRA_INTERNAL_ACTION) != internalActionToken) {
-            Timber.tag(TAG).w("Ignored widget action %s without internal token", action)
-            return super.onStartCommand(intent, flags, startId)
-        }
-        when (action) {
-            MusicWidgetReceiver.ACTION_PLAY_PAUSE -> {
-                if (player.isPlaying) player.pause() else player.play()
-                updateWidgetUI(player.isPlaying)
+        if (action == null || !isAllowedMusicServiceAction(action)) {
+            if (action != null && action.startsWith(WIDGET_ACTION_PREFIX)) {
+                Timber.tag(TAG).w("Ignored unknown widget action %s", action)
             }
-            MusicWidgetReceiver.ACTION_LIKE -> {
-                toggleLike()
-            }
-            MusicWidgetReceiver.ACTION_NEXT -> {
-                player.seekToNext()
-                updateWidgetUI(player.isPlaying)
-            }
-            MusicWidgetReceiver.ACTION_PREVIOUS -> {
-                player.seekToPrevious()
-                updateWidgetUI(player.isPlaying)
-            }
-            MusicWidgetReceiver.ACTION_UPDATE_WIDGET -> {
-                updateWidgetUI(player.isPlaying)
-                if (player.isPlaying && widgetUpdateJob?.isActive != true) {
-                    startWidgetUpdates()
+        } else {
+            when (action) {
+                MusicWidgetReceiver.ACTION_PLAY_PAUSE -> {
+                    if (player.isPlaying) player.pause() else player.play()
+                    updateWidgetUI(player.isPlaying)
                 }
-            }
-            TurntableWidgetReceiver.ACTION_UPDATE_TURNTABLE_WIDGET -> {
-                updateWidgetUI(player.isPlaying)
+                MusicWidgetReceiver.ACTION_LIKE -> {
+                    toggleLike()
+                }
+                MusicWidgetReceiver.ACTION_NEXT -> {
+                    player.seekToNext()
+                    updateWidgetUI(player.isPlaying)
+                }
+                MusicWidgetReceiver.ACTION_PREVIOUS -> {
+                    player.seekToPrevious()
+                    updateWidgetUI(player.isPlaying)
+                }
+                MusicWidgetReceiver.ACTION_UPDATE_WIDGET -> {
+                    updateWidgetUI(player.isPlaying)
+                    if (player.isPlaying && widgetUpdateJob?.isActive != true) {
+                        startWidgetUpdates()
+                    }
+                }
+                TurntableWidgetReceiver.ACTION_UPDATE_TURNTABLE_WIDGET -> {
+                    updateWidgetUI(player.isPlaying)
+                }
             }
         }
 
@@ -3925,13 +3921,10 @@ class MusicService :
         private val LOCK_SCREEN_OFF_RETRY_DELAYS_MS = longArrayOf(0L, 300L, 500L)
 
         private const val TAG = "MusicService"
-        private const val EXTRA_INTERNAL_ACTION = "com.music.vivi.internal.WIDGET_ACTION"
-        private val internalActionToken: String = java.util.UUID.randomUUID().toString()
 
         fun newWidgetActionIntent(context: Context, action: String): Intent =
             Intent(context, MusicService::class.java).apply {
                 this.action = action
-                putExtra(EXTRA_INTERNAL_ACTION, internalActionToken)
             }
 
         @Volatile

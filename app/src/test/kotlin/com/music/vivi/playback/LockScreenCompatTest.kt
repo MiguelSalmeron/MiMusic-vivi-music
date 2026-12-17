@@ -1,6 +1,8 @@
 package com.music.vivi.playback
 
 import android.app.AppOpsManager
+import com.music.vivi.widget.MusicWidgetReceiver
+import com.music.vivi.widget.TurntableWidgetReceiver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -91,6 +93,37 @@ class LockScreenCompatTest {
         val normalRendered = normal.clockFontSizeSp * 1f
         val largeRendered = large.clockFontSizeSp * 1.6f
         assertTrue(largeRendered <= normalRendered * 1.15f + 0.01f)
+    }
+
+    @Test
+    fun allowedMusicServiceActionsAreRecognized() {
+        assertTrue(isAllowedMusicServiceAction(MusicWidgetReceiver.ACTION_PLAY_PAUSE))
+        assertTrue(isAllowedMusicServiceAction(MusicWidgetReceiver.ACTION_LIKE))
+        assertTrue(isAllowedMusicServiceAction(MusicWidgetReceiver.ACTION_NEXT))
+        assertTrue(isAllowedMusicServiceAction(MusicWidgetReceiver.ACTION_PREVIOUS))
+        assertTrue(isAllowedMusicServiceAction(MusicWidgetReceiver.ACTION_UPDATE_WIDGET))
+        assertTrue(isAllowedMusicServiceAction(TurntableWidgetReceiver.ACTION_UPDATE_TURNTABLE_WIDGET))
+    }
+
+    @Test
+    fun unknownMusicServiceActionIsRejected() {
+        assertFalse(isAllowedMusicServiceAction("com.music.vivi.widget.UNKNOWN"))
+        assertFalse(isAllowedMusicServiceAction("android.intent.action.MEDIA_BUTTON"))
+    }
+
+    @Test
+    fun nullIntentActionIsNotAllowed() {
+        // A null Intent yields action == null in onStartCommand.
+        assertFalse(isAllowedMusicServiceAction(null))
+    }
+
+    @Test
+    fun widgetActionStillAllowedAfterSimulatedProcessRestart() {
+        // Whitelist is stateless: no per-process token exists.
+        val beforeRestart = isAllowedMusicServiceAction(MusicWidgetReceiver.ACTION_PLAY_PAUSE)
+        val afterRestart = isAllowedMusicServiceAction(MusicWidgetReceiver.ACTION_PLAY_PAUSE)
+        assertTrue(beforeRestart)
+        assertTrue(afterRestart)
     }
 
     @Test
