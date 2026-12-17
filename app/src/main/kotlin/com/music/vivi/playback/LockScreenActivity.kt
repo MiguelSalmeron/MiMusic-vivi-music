@@ -404,6 +404,17 @@ class LockScreenActivity : ComponentActivity() {
         fun show(context: Context) {
             if (isVisible || dismissedForCurrentLockCycle) return
             if (context.dataStore.get(LockScreenArtworkKey, true) == false) return
+            if (!overlayPermissionGranted(context)) {
+                // Android 10+ blocks background activity starts unless an exemption applies;
+                // SYSTEM_ALERT_WINDOW is the exemption used here. On Android 15 the
+                // SYSTEM_ALERT_WINDOW exemption for background foreground-service starts
+                // requires a visible overlay window, and non-visible windows no longer count
+                // for background activity starts. Starting this activity still depends on the
+                // permission, so without it keep the normal MediaStyle notification and skip
+                // the overlay silently.
+                Timber.tag(TAG).d("Lock screen artwork skipped: overlay permission not granted")
+                return
+            }
 
             val now = SystemClock.elapsedRealtime()
             if (now - lastLaunchElapsed < 300L) return
@@ -419,7 +430,7 @@ class LockScreenActivity : ComponentActivity() {
             try {
                 context.startActivity(launch)
             } catch (error: Exception) {
-                Timber.tag(TAG).w(error, "Lock screen startActivity blocked")
+                Timber.tag(TAG).w(error, "Lock screen startActivity blocked; keeping media notification")
             }
         }
     }
