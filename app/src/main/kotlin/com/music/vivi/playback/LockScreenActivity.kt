@@ -193,7 +193,9 @@ class LockScreenActivity : ComponentActivity() {
         publishClock()
         @Suppress("DEPRECATION")
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
-        setShowWhenLocked(true)
+        if (canUseShowWhenLockedApi(Build.VERSION.SDK_INT)) {
+            setShowWhenLocked(true)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             setInheritShowWhenLocked(true)
         }
