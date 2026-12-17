@@ -101,8 +101,7 @@ import com.music.vivi.constants.LockScreenArtworkKey
 import com.music.vivi.extensions.currentMetadata
 import com.music.vivi.extensions.togglePlayPause
 import com.music.vivi.ui.utils.rememberAmbientBlurredBitmap
-import com.music.vivi.utils.dataStore
-import com.music.vivi.utils.get
+import com.music.vivi.utils.ViviPrefCache
 import timber.log.Timber
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -403,7 +402,7 @@ class LockScreenActivity : ComponentActivity() {
 
         fun show(context: Context) {
             if (isVisible || dismissedForCurrentLockCycle) return
-            if (context.dataStore.get(LockScreenArtworkKey, true) == false) return
+            if (ViviPrefCache.get(LockScreenArtworkKey) == false) return
             if (!overlayPermissionGranted(context)) {
                 // Android 10+ blocks background activity starts unless an exemption applies;
                 // SYSTEM_ALERT_WINDOW is the exemption used here. On Android 15 the
