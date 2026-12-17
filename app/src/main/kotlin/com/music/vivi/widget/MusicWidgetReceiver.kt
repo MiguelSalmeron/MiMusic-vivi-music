@@ -23,9 +23,7 @@ class MusicWidgetReceiver : AppWidgetProvider() {
         // Only trigger update through MusicService if it's already running
         // This prevents BackgroundServiceStartNotAllowedException on Android 14+
         if (MusicService.isRunning) {
-            val intent = Intent(context, MusicService::class.java).apply {
-                action = ACTION_UPDATE_WIDGET
-            }
+            val intent = MusicService.newWidgetActionIntent(context, ACTION_UPDATE_WIDGET)
             try {
                 context.startService(intent)
             } catch (e: Exception) {
@@ -44,9 +42,7 @@ class MusicWidgetReceiver : AppWidgetProvider() {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
         // Trigger widget update when size changes
         if (MusicService.isRunning) {
-            val intent = Intent(context, MusicService::class.java).apply {
-                action = ACTION_UPDATE_WIDGET
-            }
+            val intent = MusicService.newWidgetActionIntent(context, ACTION_UPDATE_WIDGET)
             try {
                 context.startService(intent)
             } catch (e: Exception) {
@@ -62,10 +58,10 @@ class MusicWidgetReceiver : AppWidgetProvider() {
             ACTION_PLAY_PAUSE, ACTION_LIKE, ACTION_NEXT, ACTION_PREVIOUS -> {
                 // User interactions from widget buttons can start the service
                 // Android allows starting FGS from widget PendingIntent clicks
-                val serviceIntent = Intent(context, MusicService::class.java).apply {
-                    action = intent.action
-                    putExtras(intent)
-                }
+                val serviceIntent = MusicService.newWidgetActionIntent(
+                    context,
+                    intent.action ?: return,
+                )
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         context.startService(serviceIntent)
