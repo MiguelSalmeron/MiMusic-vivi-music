@@ -65,6 +65,7 @@
     <string name="sort_by_name">Nombre</string>
     <string name="start_radio">Iniciar radio</string>
     <string name="play">Reproducir</string>
+    <string name="pause">Pausar</string>
     <string name="play_next">Reproducir siguiente</string>
     <string name="add_to_queue">Añadir a la cola</string>
     <string name="add_to_library">Añadir a la biblioteca</string>
