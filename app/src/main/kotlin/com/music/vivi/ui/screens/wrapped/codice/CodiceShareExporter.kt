@@ -13,8 +13,9 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
- * Exports any Códice card at native portrait resolution (1080×1920) as an ARGB_8888 Bitmap
- * for the Android share sheet.
+ * Exports any Códice v2 card at native Stories portrait resolution (1080×1920) as an ARGB_8888 PNG
+ * Bitmap, applying `export_mode` reinforcement (`footer_brand` ink/+2px, `footer_logo` opacity 1)
+ * without app UI controls.
  */
 internal object CodiceShareExporter {
     const val EXPORT_WIDTH = 1080

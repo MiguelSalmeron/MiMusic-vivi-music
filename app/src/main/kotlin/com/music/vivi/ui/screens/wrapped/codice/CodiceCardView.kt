@@ -8,12 +8,8 @@ package com.music.vivi.ui.screens.wrapped.codice
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,37 +22,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
-import com.music.vivi.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.math.roundToInt
 
 @Composable
 internal fun CodiceCardView(
     cardData: CodiceCardData,
     isVisible: Boolean,
     reduceMotion: Boolean,
-    onShareClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val density = LocalDensity.current
     val store = remember(context) { CodiceAssetStore.get(context) }
     val tokens = remember(store) { store.tokens() }
     val animations = remember(store) { store.animations() }
@@ -99,11 +84,6 @@ internal fun CodiceCardView(
         }
     }
 
-    val shareElement = remember(layout) {
-        layout.portrait.elements.firstOrNull { it.id == "footer_share" }
-    }
-    val shareContentDescription = stringResource(R.string.recap_share_slide)
-
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val designW = layout.portrait.width.toFloat()
         val designH = layout.portrait.height.toFloat()
@@ -134,28 +114,6 @@ internal fun CodiceCardView(
                 )
                 native.restoreToCount(checkpoint)
             }
-        }
-
-        // Interactive touch target over the card's "compartir ↗" link
-        if (shareElement != null) {
-            val padPx = with(density) { 12.dp.toPx() }
-            val leftPx = (offsetX + shareElement.rect.x * scale - padPx).coerceAtLeast(0f)
-            val topPx = (offsetY + shareElement.rect.y * scale - padPx).coerceAtLeast(0f)
-            val widthDp = with(density) { (shareElement.rect.w * scale + padPx * 2f).toDp() }
-            val heightDp = with(density) { (shareElement.rect.h * scale + padPx * 2f).toDp() }
-
-            androidx.compose.foundation.layout.Box(
-                modifier = Modifier
-                    .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
-                    .size(widthDp, heightDp)
-                    .semantics { contentDescription = shareContentDescription }
-                    .clickable(
-                        role = Role.Button,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onShareClick,
-                    ),
-            )
         }
     }
 }

@@ -170,11 +170,17 @@ fun WrappedScreen(periodKey: String, navController: NavController) {
                     lifecycleResumed = false
                     audioService.pause()
                 }
-                Lifecycle.Event.ON_RESUME -> lifecycleResumed = true
+                Lifecycle.Event.ON_RESUME -> {
+                    lifecycleResumed = true
+                    audioService.resume()
+                }
                 else -> Unit
             }
         }
         lifecycle.addObserver(observer)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            audioService.resume()
+        }
 
         onDispose {
             if (!wasKeepingScreenOn) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -261,9 +267,12 @@ private fun WrappedScreenContent(
     var isClosing by remember { mutableStateOf(false) }
     val page = pagerState.settledPage.coerceIn(0, cards.lastIndex.coerceAtLeast(0))
     val activeCard = cards.getOrNull(page)?.takeIf { resumeApplied }
-    val audioPaused = !isForeground || isHolding || isSharing || isClosing ||
+    val canPlayAudio = ready && state.belowThreshold == null && cards.isNotEmpty()
+    val progressPaused = !isForeground || isHolding || isSharing || isClosing ||
         pagerState.isScrollInProgress || activeCard == null
-    val track = activeCard?.let { state.soundtrackFor(it.representativeSlide) }
+    val audioPaused = !isForeground || isHolding || isSharing || isClosing || !canPlayAudio
+    val mainSongId = state.topSongs.firstOrNull()?.id?.takeIf { it.isNotBlank() }
+    val track = activeCard?.let { state.soundtrackFor(it.representativeSlide) } ?: mainSongId
     val periodLabel = period?.label(context).orEmpty()
     val shareError = stringResource(R.string.recap_share_failed)
 
@@ -278,8 +287,8 @@ private fun WrappedScreenContent(
     LaunchedEffect(activeCard, page, cards.size) {
         if (activeCard != null) viewModel.onPageChanged(page, cards.size)
     }
-    LaunchedEffect(audioService, activeCard != null, track) {
-        if (activeCard != null) audioService.playTrack(track)
+    LaunchedEffect(audioService, canPlayAudio, track) {
+        if (canPlayAudio) audioService.playTrack(track)
     }
     LaunchedEffect(audioService, audioPaused) {
         if (audioPaused) audioService.pause() else audioService.resume()
@@ -347,7 +356,7 @@ private fun WrappedScreenContent(
                         null, CodiceCardSlug.CIERRE -> null
                         else -> if (period?.isWrapped == true) 7_500 else 6_000
                     },
-                    isPaused = audioPaused,
+                    isPaused = progressPaused,
                     onAdvance = { moveToPage(page + 1) },
                     trackColor = inkColor.copy(alpha = 0.22f),
                     fillColor = accentColor,
@@ -457,7 +466,6 @@ private fun WrappedScreenContent(
                                 cardData = cards[index],
                                 isVisible = resumeApplied && index == pagerState.currentPage,
                                 reduceMotion = reduceMotion,
-                                onShareClick = ::shareCard,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }

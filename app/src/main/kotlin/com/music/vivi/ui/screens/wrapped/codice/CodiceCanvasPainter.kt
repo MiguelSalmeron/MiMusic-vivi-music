@@ -82,9 +82,9 @@ class CodiceCanvasPainter(
 
         for (element in elements) {
             if (element.id in cardData.hiddenElementIds) continue
-            if (isExport && element.id == "footer_share") continue
             if (!CodiceThemeResolver.isVisible(element.visibleWhen, periodKey)) continue
 
+            val exportStyle = CodiceThemeResolver.resolveForExport(element, tokens, isExport)
             val rawText = if (element.type == CodiceElement.TYPE_TEXT) {
                 resolveText(element, cardData, tokens)
             } else {
@@ -93,7 +93,7 @@ class CodiceCanvasPainter(
 
             val anim = CodiceAnimationEngine.evaluateElement(
                 elementId = element.id,
-                baseOpacity = element.opacity,
+                baseOpacity = exportStyle.opacity,
                 baseText = rawText,
                 periodKey = periodKey,
                 animations = animations,
@@ -161,6 +161,7 @@ class CodiceCanvasPainter(
                         periodKey = periodKey,
                         tokens = tokens,
                         alpha = anim.alpha,
+                        exportStyle = exportStyle,
                     )
                 }
             } finally {
@@ -509,10 +510,12 @@ class CodiceCanvasPainter(
         periodKey: CodicePeriodKey,
         tokens: CodiceTokens,
         alpha: Float,
+        exportStyle: CodiceThemeResolver.ExportStyle,
     ) {
         if (text.isBlank()) return
         val font = element.font ?: return
-        val color = CodiceThemeResolver.resolveColorArgb(element.color, periodKey, tokens)
+        val effectiveSizePx = exportStyle.sizePx ?: font.sizePx
+        val color = CodiceThemeResolver.resolveColorArgb(exportStyle.colorToken, periodKey, tokens)
         val alphaInt = (alpha * 255f).roundToInt().coerceIn(0, 255)
 
         val formatted = if (font.case == "lowercase_smallcaps") {
@@ -522,8 +525,20 @@ class CodiceCanvasPainter(
         }
 
         val effectiveAlign = resolveTextAlignment(element, font)
-        val inset = if (font.style == "italic") font.sizePx * 0.055f else 0f
-        val maxBoxWidth = (rect.width() - 2f * inset).coerceAtLeast(1f)
+        val effectiveRect = if (exportStyle.sizeDeltaPx > 0f) {
+            val vPad = exportStyle.sizeDeltaPx * 1.5f
+            val hPad = (exportStyle.sizeDeltaPx * 4f).coerceAtMost(8f)
+            when (effectiveAlign) {
+                "right" -> RectF((rect.left - hPad).coerceAtLeast(0f), rect.top - vPad, rect.right, rect.bottom + vPad)
+                "center" -> RectF((rect.left - hPad / 2f).coerceAtLeast(0f), rect.top - vPad, rect.right + hPad / 2f, rect.bottom + vPad)
+                else -> RectF(rect.left, rect.top - vPad, rect.right + hPad, rect.bottom + vPad)
+            }
+        } else {
+            rect
+        }
+
+        val inset = if (font.style == "italic") effectiveSizePx * 0.055f else 0f
+        val maxBoxWidth = (effectiveRect.width() - 2f * inset).coerceAtLeast(1f)
 
         textPaint.reset()
         textPaint.textAlign = Paint.Align.LEFT
@@ -532,7 +547,7 @@ class CodiceCanvasPainter(
         textPaint.typeface = store.typeface(font)
         textPaint.color = color
         textPaint.alpha = alphaInt
-        textPaint.textSize = font.sizePx
+        textPaint.textSize = effectiveSizePx
         textPaint.letterSpacing = font.trackingEm
         textPaint.isUnderlineText = element.underline
 
@@ -544,44 +559,51 @@ class CodiceCanvasPainter(
 
         val allowMultiLine = formatted.contains('\n') ||
             element.id in MULTI_LINE_TEXT_IDS ||
-            (font.lineHeight != null && rect.height() >= font.sizePx * 1.45f)
+            (font.lineHeight != null && effectiveRect.height() >= effectiveSizePx * 1.45f)
         val maxLines = when {
             formatted.contains('\n') -> (formatted.count { it == '\n' } + 2).coerceAtMost(8)
             element.id == "colophon" -> 7
             element.id in TWO_LINE_TITLE_IDS -> 2
-            allowMultiLine -> (rect.height() / (font.sizePx * (font.lineHeight ?: 1.15f))).roundToInt().coerceIn(2, 4)
+            allowMultiLine -> (effectiveRect.height() / (effectiveSizePx * (font.lineHeight ?: 1.15f))).roundToInt().coerceIn(2, 4)
             else -> 1
         }
 
         val styledText = applyFractionFallbackSpan(formatted, store.fallbackFractionTypeface())
 
-        // Fit font size down gently if dynamic data would overflow the layout box
-        var fittedSize = font.sizePx
-        val minSize = if (element.id.startsWith("top5_") || element.id in TWO_LINE_TITLE_IDS) {
-            font.sizePx * 0.72f
-        } else {
-            font.sizePx * 0.55f
-        }
+        // Fit font size down gently when dynamic data overflows the rect, honoring v2 autoshrink min_size_px
+        var fittedSize = effectiveSizePx
+        val minSize = CodiceThemeResolver.resolveMinTextSizePx(element, effectiveSizePx, TWO_LINE_TITLE_IDS)
+        val shrinkFactor = if (element.autoshrink?.enabled == true) 0.94f else 0.90f
         var staticLayout = buildStaticLayout(styledText, maxBoxWidth.roundToInt(), layoutAlign, font.lineHeight, maxLines)
-        val maxAllowedHeight = rect.height()
+        val maxAllowedHeight = effectiveRect.height()
 
         while (fittedSize > 1f) {
             val truncated = isLayoutTruncated(staticLayout, formatted.length)
+            val lineOverflows = hasLineOverflow(staticLayout, maxBoxWidth)
             val tooTall = staticLayout.height > maxAllowedHeight
-            if (!tooTall && (!truncated || fittedSize <= minSize)) break
-            fittedSize = (fittedSize * 0.90f).coerceAtLeast(if (tooTall) 1f else minSize)
+            if (!tooTall && ((!truncated && !lineOverflows) || fittedSize <= minSize)) break
+            val nextSize = (fittedSize * shrinkFactor).coerceAtLeast(if (tooTall) 1f else minSize)
+            if (nextSize >= fittedSize - 0.01f) break
+            fittedSize = nextSize
             textPaint.textSize = fittedSize
             staticLayout = buildStaticLayout(styledText, maxBoxWidth.roundToInt(), layoutAlign, font.lineHeight, maxLines)
         }
 
         val checkpoint = canvas.save()
         if (element.rotationDeg != 0f) {
-            canvas.rotate(element.rotationDeg, rect.centerX(), rect.centerY())
+            canvas.rotate(element.rotationDeg, effectiveRect.centerX(), effectiveRect.centerY())
         }
-        canvas.clipRect(rect)
-        canvas.translate(rect.left + inset, rect.top + (rect.height() - staticLayout.height) / 2f)
+        canvas.clipRect(effectiveRect)
+        canvas.translate(effectiveRect.left + inset, effectiveRect.top + (effectiveRect.height() - staticLayout.height) / 2f)
         staticLayout.draw(canvas)
         canvas.restoreToCount(checkpoint)
+    }
+
+    private fun hasLineOverflow(layout: StaticLayout, maxWidth: Float): Boolean {
+        for (i in 0 until layout.lineCount) {
+            if (layout.getLineWidth(i) > maxWidth + 0.5f) return true
+        }
+        return false
     }
 
     private fun resolveTextAlignment(element: CodiceElement, font: CodiceFontSpec): String {
@@ -718,12 +740,8 @@ class CodiceCanvasPainter(
             "profile_name",
             "profile_desc",
             "colophon",
-            "fig_note",
-            "detail_note",
             "streak_note",
             "subtitle",
-            "margin_note",
-            "footer_note",
             "note_days",
         )
     }

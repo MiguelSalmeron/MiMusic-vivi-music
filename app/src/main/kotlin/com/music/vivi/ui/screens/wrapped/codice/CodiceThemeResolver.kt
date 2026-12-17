@@ -65,6 +65,64 @@ object CodiceThemeResolver {
         return periodKey.tokenKey == expected
     }
 
+    data class ExportStyle(
+        val colorToken: String?,
+        val opacity: Float,
+        val sizePx: Float?,
+        val sizeDeltaPx: Float,
+        val reinforced: Boolean,
+    )
+
+    fun isExportEmphasized(element: CodiceElement, tokens: CodiceTokens): Boolean {
+        if (element.exportEmphasis) return true
+        val reinforcedIds = tokens.exportMode?.reinforce?.elements.orEmpty()
+        return element.id in reinforcedIds
+    }
+
+    fun resolveForExport(
+        element: CodiceElement,
+        tokens: CodiceTokens,
+        isExport: Boolean,
+    ): ExportStyle {
+        val baseSize = element.font?.sizePx
+        if (!isExport || !isExportEmphasized(element, tokens)) {
+            return ExportStyle(
+                colorToken = element.color,
+                opacity = element.opacity,
+                sizePx = baseSize,
+                sizeDeltaPx = 0f,
+                reinforced = false,
+            )
+        }
+        val reinforce = tokens.exportMode?.reinforce ?: CodiceExportReinforce()
+        val delta = if (element.type == CodiceElement.TYPE_TEXT) reinforce.sizeDeltaPx else 0f
+        return ExportStyle(
+            colorToken = if (element.type == CodiceElement.TYPE_TEXT) reinforce.color else element.color,
+            opacity = reinforce.opacity.coerceIn(0f, 1f),
+            sizePx = baseSize?.plus(delta),
+            sizeDeltaPx = delta,
+            reinforced = true,
+        )
+    }
+
+    fun resolveMinTextSizePx(
+        element: CodiceElement,
+        baseSizePx: Float,
+        twoLineTitleIds: Set<String> = DEFAULT_TWO_LINE_TITLE_IDS,
+    ): Float {
+        val autoshrink = element.autoshrink
+        if (autoshrink != null && autoshrink.enabled && autoshrink.minSizePx > 0f) {
+            return autoshrink.minSizePx.coerceAtMost(baseSizePx)
+        }
+        return if (element.id.startsWith("top5_") || element.id in twoLineTitleIds) {
+            baseSizePx * 0.72f
+        } else {
+            baseSizePx * 0.55f
+        }
+    }
+
+    private val DEFAULT_TWO_LINE_TITLE_IDS = setOf("song_title", "artist_name", "profile_name")
+
     fun parseHexColor(hex: String, fallback: Int = DEFAULT_INK_ARGB): Int {
         val cleaned = hex.trim().removePrefix("#")
         return when (cleaned.length) {

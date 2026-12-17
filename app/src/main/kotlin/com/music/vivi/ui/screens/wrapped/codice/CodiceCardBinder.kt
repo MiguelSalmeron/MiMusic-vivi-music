@@ -80,6 +80,7 @@ object CodiceCardBinder {
                 periodStyle = periodStyle,
                 periodLabel = periodLabel,
                 state = state,
+                locale = locale,
                 numFmt = numFmt,
                 firstName = firstName,
                 userAvatarUrl = userAvatarUrl?.takeIf { it.isNotBlank() },
@@ -99,6 +100,7 @@ object CodiceCardBinder {
         periodStyle: CodicePeriodStyle,
         periodLabel: String,
         state: WrappedState,
+        locale: Locale,
         numFmt: NumberFormat,
         firstName: String?,
         userAvatarUrl: String?,
@@ -112,11 +114,11 @@ object CodiceCardBinder {
         val hidden = mutableSetOf<String>()
         val widthOverrides = mutableMapOf<String, Float>()
 
-        // Common header / footer / period bindings
+        // Common header / footer / period bindings (v2: footer_brand replaces footer_share)
         texts["header_wordmark"] = "mimusic"
-        texts["header_period"] = buildPeriodHeader(period, periodKey, periodLabel, side)
+        texts["header_period"] = buildPeriodHeader(period, periodKey, periodLabel, side, locale)
         texts["footer_folio"] = "fol. ${cardIndex + 1} · lado $side / $totalCards"
-        texts["footer_share"] = "compartir ↗"
+        texts["footer_brand"] = "MIMUSIC · WRAPPED"
         texts["vinyl_rpm"] = periodStyle.rpm
         texts["seal_numeral"] = periodStyle.numeral
 
@@ -150,7 +152,7 @@ object CodiceCardBinder {
                 RecapSlideType.SURPRISE
             }
             CodiceCardSlug.COMPARACION -> {
-                bindComparacion(context, period, state, numFmt, texts)
+                bindComparacion(context, period, state, locale, numFmt, texts)
                 RecapSlideType.COMPARISON
             }
             CodiceCardSlug.PLAYLISTS -> {
@@ -165,6 +167,7 @@ object CodiceCardBinder {
                     periodStyle = periodStyle,
                     periodLabel = periodLabel,
                     state = state,
+                    locale = locale,
                     numFmt = numFmt,
                     firstName = firstName,
                     userAvatarUrl = userAvatarUrl,
@@ -337,10 +340,10 @@ object CodiceCardBinder {
                     }
                     if (song.songCountListened > 0) {
                         texts["top5_plays_$i"] = numFmt.format(song.songCountListened)
-                        texts["top5_plays_label_$i"] = "repr."
+                        texts["top5_plays_label_$i"] = "REPR."
                     } else {
                         texts["top5_plays_$i"] = numFmt.format(mins)
-                        texts["top5_plays_label_$i"] = "min"
+                        texts["top5_plays_label_$i"] = "MIN"
                     }
                     photos["top5_cover_$i"] = song.thumbnailUrl.takeIf { it.isNotBlank() }
                     initials["top5_cover_$i"] = firstLetter(song.title)
@@ -359,7 +362,7 @@ object CodiceCardBinder {
                     texts["top5_title_$i"] = artist.title
                     texts["top5_artist_$i"] = "${numFmt.format(mins)} minutos"
                     texts["top5_plays_$i"] = numFmt.format(mins)
-                    texts["top5_plays_label_$i"] = "min"
+                    texts["top5_plays_label_$i"] = "MIN"
                     photos["top5_cover_$i"] = artist.thumbnailUrl?.takeIf { it.isNotBlank() }
                     initials["top5_cover_$i"] = firstLetter(artist.title)
                 }
@@ -399,7 +402,6 @@ object CodiceCardBinder {
         texts["laptop_pct"] = laptopPct.toString()
         texts["cel_minutes"] = "${numFmt.format(celMins)} minutos"
         texts["laptop_minutes"] = "${numFmt.format(laptopMins)} minutos"
-        texts["bar_note"] = String.format(Locale.US, "%.2f en celular · %.2f en laptop", celShare, 1f - celShare)
         // ratio_bar_outline has w = 850px in portrait 05-cel-vs-laptop.json
         widthOverrides["ratio_bar_fill"] = 850f * celShare
     }
@@ -453,7 +455,6 @@ object CodiceCardBinder {
                 texts["intro"] = "Tu día más musical sumó"
                 texts["stat_minutes"] = numFmt.format(fact.minutes)
                 texts["stat_minutes_unit"] = "min"
-                texts["margin_note"] = "¡tu jornada récord!"
                 texts["slip_date"] = fact.dayLabel
                 texts["slip_desc"] = when {
                     hours >= 1L && remMin > 0L -> "$hours h $remMin min de música"
@@ -461,17 +462,14 @@ object CodiceCardBinder {
                     else -> "${numFmt.format(fact.minutes)} minutos seguidos"
                 }
                 texts["slip_time"] = "en una sola fecha"
-                texts["footer_note"] = "nota al margen: el día que más música sonó en tu periodo"
             }
             is SurpriseFact.MostRepeatedSong -> {
                 texts["intro"] = "Tu pista en bucle sonó"
                 texts["stat_minutes"] = numFmt.format(fact.plays)
                 texts["stat_minutes_unit"] = "veces"
-                texts["margin_note"] = "¡sin parar de girar!"
                 texts["slip_date"] = fact.title
                 texts["slip_desc"] = "la canción más repetida"
                 texts["slip_time"] = "${numFmt.format(fact.plays)} reproducciones"
-                texts["footer_note"] = "nota al margen: la pista que más veces volviste a poner"
             }
             null -> Unit
         }
@@ -481,6 +479,7 @@ object CodiceCardBinder {
         context: Context,
         period: RecapPeriod,
         state: WrappedState,
+        locale: Locale,
         numFmt: NumberFormat,
         texts: MutableMap<String, String>,
     ) {
@@ -494,18 +493,12 @@ object CodiceCardBinder {
         texts["delta"] = "$sign${comp.percent.roundToInt()} %"
         texts["vinyl_2025_rpm"] = "33⅓"
         texts["vinyl_2026_rpm"] = if (comp.isUp) "45" else "33⅓"
-        texts["note_2025"] = "$prevLabel, a 33⅓ r.p.m."
-        texts["sheet_label"] = "comparado con ${prevLabel.lowercase(Locale.getDefault())}"
+        texts["sheet_label"] = "COMPARADO CON ${prevLabel.uppercase(locale)}"
         texts["row_2025_label"] = prevLabel
         texts["row_2025_value"] = "${numFmt.format(prevMinutes)} min"
         texts["row_2026_label"] = currLabel
         texts["row_2026_value"] = "${numFmt.format(state.totalMinutes)} min"
         texts["row_diff_value"] = "$diffSign${numFmt.format(abs(comp.deltaMinutes))} min"
-        texts["footer_note"] = if (comp.isUp) {
-            "subiste el ritmo: el disco gira más rápido en este periodo"
-        } else {
-            "un tempo más sereno respecto al periodo anterior"
-        }
     }
 
     private fun bindPlaylists(
@@ -564,16 +557,14 @@ object CodiceCardBinder {
                 hidden += listOf(
                     "playlist_sheet_$i",
                     "playlist_${i}_cassette",
-                    "playlist_${i}_cassette_title",
                     "playlist_${i}_kicker",
                     "playlist_${i}_name",
                     "playlist_${i}_meta",
                     "playlist_${i}_cover",
                 )
             } else {
-                texts["playlist_${i}_kicker"] = "cinta ${romanNumerals[i - 1].lowercase(Locale.ROOT)}"
+                texts["playlist_${i}_kicker"] = "CINTA ${romanNumerals[i - 1]}"
                 texts["playlist_${i}_name"] = row.name
-                texts["playlist_${i}_cassette_title"] = row.name.lowercase(Locale.getDefault())
                 texts["playlist_${i}_meta"] = row.meta
                 photos["playlist_cover_$i"] = row.coverUrl?.takeIf { it.isNotBlank() }
                 initials["playlist_cover_$i"] = firstLetter(row.name)
@@ -588,6 +579,7 @@ object CodiceCardBinder {
         periodStyle: CodicePeriodStyle,
         periodLabel: String,
         state: WrappedState,
+        locale: Locale,
         numFmt: NumberFormat,
         firstName: String?,
         userAvatarUrl: String?,
@@ -644,9 +636,9 @@ object CodiceCardBinder {
         }
 
         texts["thanks"] = if (firstName != null) "Gracias por escuchar, $firstName." else "Gracias por escuchar."
-        texts["next_note"] = "hasta el próximo ${periodStyle.edition}"
+        texts["next_note"] = "HASTA EL PRÓXIMO ${periodStyle.edition.uppercase(locale)}"
         if (firstName != null) {
-            texts["user_profile_name"] = firstName
+            texts["user_profile_name"] = firstName.uppercase(locale)
         } else {
             hidden += "user_profile_name"
         }
@@ -660,17 +652,18 @@ object CodiceCardBinder {
         periodKey: CodicePeriodKey,
         periodLabel: String,
         side: String,
+        locale: Locale,
     ): String {
         val base = when (periodKey) {
-            CodicePeriodKey.SEMANA -> "recap semanal · ${periodLabel.lowercase(Locale.getDefault())}"
-            CodicePeriodKey.MES -> "recap mensual · ${periodLabel.lowercase(Locale.getDefault())}"
-            CodicePeriodKey.MEDIO_ANIO -> "wrapped · ${periodLabel.lowercase(Locale.getDefault())}"
+            CodicePeriodKey.SEMANA -> "RECAP SEMANAL · ${periodLabel.uppercase(locale)}"
+            CodicePeriodKey.MES -> "RECAP MENSUAL · ${periodLabel.uppercase(locale)}"
+            CodicePeriodKey.MEDIO_ANIO -> "WRAPPED · ${periodLabel.uppercase(locale)}"
             CodicePeriodKey.ANIO -> {
                 val yr = (period as? RecapPeriod.Year)?.year ?: period.start.year
-                "wrapped anual · ${toRomanYear(yr).lowercase(Locale.ROOT)}"
+                "WRAPPED ANUAL · ${toRomanYear(yr)}"
             }
         }
-        return "$base · lado ${side.lowercase(Locale.ROOT)}"
+        return "$base · LADO ${side.uppercase(Locale.ROOT)}"
     }
 
     private fun formatHour12(hour24: Int): String {

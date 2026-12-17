@@ -5,7 +5,9 @@
 
 package com.music.vivi.ui.screens.wrapped.codice
 
+import androidx.media3.common.C
 import com.music.vivi.ui.screens.wrapped.RecapPeriod
+import com.music.vivi.ui.screens.wrapped.WrappedAudioService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -92,8 +94,9 @@ class CodiceLayoutsAndAccentsTest {
             val title = boxes.getValue("top5_title_$row")
             val artist = boxes.getValue("top5_artist_$row")
             val count = boxes.getValue("top5_plays_$row")
+            val countLabel = boxes.getValue("top5_plays_label_$row")
             for (box in listOf(title, artist)) {
-                assertTrue("row $row", box.x > photo.right && box.right < count.x)
+                assertTrue("row $row", box.x > photo.right && box.right < count.x && box.right < countLabel.x)
             }
             assertTrue(title.bottom < artist.y)
         }
@@ -108,8 +111,78 @@ class CodiceLayoutsAndAccentsTest {
     }
 
     @Test
-    fun localRecapThemeIsNotEmpty() {
-        assertTrue(File(appMainDir(), "res/raw/wrapped_theme.mp3").length() > 0)
+    fun localRecapThemeIsValidAudioAndAudioAttributesUseMediaMusic() {
+        val theme = File(appMainDir(), "res/raw/wrapped_theme.mp3")
+        assertTrue("wrapped_theme.mp3 must exist and be non-empty", theme.isFile && theme.length() > 10_000L)
+        val header = theme.inputStream().use { stream -> ByteArray(3).also { stream.read(it) } }
+        val isId3 = header[0] == 'I'.code.toByte() && header[1] == 'D'.code.toByte() && header[2] == '3'.code.toByte()
+        val isMpegSync = (header[0].toInt() and 0xFF) == 0xFF && (header[1].toInt() and 0xE0) == 0xE0
+        assertTrue("wrapped_theme.mp3 must have valid MP3/ID3 header", isId3 || isMpegSync)
+
+        val attrs = WrappedAudioService.buildAudioAttributes()
+        assertEquals(C.USAGE_MEDIA, attrs.usage)
+        assertEquals(C.AUDIO_CONTENT_TYPE_MUSIC, attrs.contentType)
+        assertTrue(
+            "startup timeout should be between 6s and 8s",
+            WrappedAudioService.STARTUP_TIMEOUT_MS in 6_000L..8_000L,
+        )
+    }
+
+    @Test
+    fun codiceV2BrandLogoSepiaVinylAutoshrinkAndExportModeAreConfigured() {
+        val tokens = CodiceParser.parseTokens(readAsset("codice/tokens.json"))
+        assertEquals("2.0", tokens.kitVersion)
+        assertNotNull("export_mode must be present in tokens.json", tokens.exportMode)
+
+        assertNotNull(CodiceAssetCatalog.drawableForLayer("layers/logo_mimusic.png"))
+        assertNotNull(CodiceAssetCatalog.drawableForLayer("layers/vinyl_ejes_sepia.png"))
+
+        var autoshrinkCount = 0
+        for (slug in CodiceCardSlug.entries) {
+            val layout = CodiceParser.parseLayout(readAsset(slug.assetPath))
+            val byId = layout.portrait.elements.associateBy { it.id }
+
+            // No footer_share in v2
+            assertFalse("${slug.slug} must not have footer_share", "footer_share" in byId)
+
+            val headerLogo = byId["header_logo"]
+            val footerLogo = byId["footer_logo"]
+            val footerBrand = byId["footer_brand"]
+            assertNotNull("${slug.slug} missing header_logo", headerLogo)
+            assertNotNull("${slug.slug} missing footer_logo", footerLogo)
+            assertNotNull("${slug.slug} missing footer_brand", footerBrand)
+            assertEquals("layers/logo_mimusic.png", headerLogo!!.layer)
+            assertEquals("layers/logo_mimusic.png", footerLogo!!.layer)
+            assertTrue("${slug.slug} footer_logo must have export_emphasis", footerLogo.exportEmphasis)
+            assertTrue("${slug.slug} footer_brand must have export_emphasis", footerBrand!!.exportEmphasis)
+
+            // Live vs export_mode resolution
+            val liveBrand = CodiceThemeResolver.resolveForExport(footerBrand, tokens, isExport = false)
+            val exportBrand = CodiceThemeResolver.resolveForExport(footerBrand, tokens, isExport = true)
+            assertEquals("sepia", liveBrand.colorToken)
+            assertEquals("ink", exportBrand.colorToken)
+            assertEquals(footerBrand.font!!.sizePx + 2f, exportBrand.sizePx!!, 0.01f)
+
+            val liveLogo = CodiceThemeResolver.resolveForExport(footerLogo, tokens, isExport = false)
+            val exportLogo = CodiceThemeResolver.resolveForExport(footerLogo, tokens, isExport = true)
+            assertEquals(0.85f, liveLogo.opacity, 0.01f)
+            assertEquals(1f, exportLogo.opacity, 0.01f)
+
+            for (el in layout.portrait.elements) {
+                val shrink = el.autoshrink
+                if (shrink != null && shrink.enabled) {
+                    autoshrinkCount++
+                    assertTrue("${slug.slug}#${el.id} min_size_px > 0", shrink.minSizePx > 0f)
+                    val resolvedMin = CodiceThemeResolver.resolveMinTextSizePx(el, el.font!!.sizePx)
+                    assertEquals(shrink.minSizePx, resolvedMin, 0.01f)
+                }
+            }
+        }
+        assertTrue("Expected hero autoshrink elements across v2 layouts", autoshrinkCount >= 8)
+
+        val card01 = CodiceParser.parseLayout(readAsset(CodiceCardSlug.TIEMPO_TOTAL.assetPath))
+        val vinyl01 = card01.portrait.elements.first { it.id == "vinyl" }
+        assertEquals("layers/vinyl_ejes_sepia.png", vinyl01.layer)
     }
 
     @Test

@@ -43,6 +43,7 @@ object CodiceAssetCatalog {
             "lamina_leonardo_anatomia" -> R.drawable.lamina_leonardo_anatomia
             "lamina_leonardo_viola_organista" -> R.drawable.lamina_leonardo_viola_organista
             "lamina_petrucci_pentagrama" -> R.drawable.lamina_petrucci_pentagrama
+            "logo_mimusic" -> R.drawable.logo_mimusic
             "mascara_medallon_artista_03" -> R.drawable.mascara_medallon_artista_03
             "mascara_miniatura_top5" -> R.drawable.mascara_miniatura_top5
             "mascara_perfil" -> R.drawable.mascara_perfil
@@ -63,6 +64,7 @@ object CodiceAssetCatalog {
             "vinyl_artista_accent" -> R.drawable.vinyl_artista_accent
             "vinyl_ejes" -> R.drawable.vinyl_ejes
             "vinyl_ejes_accent" -> R.drawable.vinyl_ejes_accent
+            "vinyl_ejes_sepia" -> R.drawable.vinyl_ejes_sepia
             "vinyl_simple" -> R.drawable.vinyl_simple
             "vinyl_simple_accent" -> R.drawable.vinyl_simple_accent
             else -> null

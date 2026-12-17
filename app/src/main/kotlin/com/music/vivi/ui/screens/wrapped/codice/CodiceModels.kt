@@ -37,12 +37,38 @@ enum class CodiceCardSlug(val cardNumber: Int, val slug: String) {
 }
 
 @Serializable
+data class CodiceBrandSpec(
+    @SerialName("logo_layer") val logoLayer: String = "layers/logo_mimusic.png",
+    val treatment: String = "",
+)
+
+@Serializable
+data class CodiceExportReinforce(
+    val elements: List<String> = emptyList(),
+    val color: String = "ink",
+    @SerialName("size_delta_px") val sizeDeltaPx: Float = 2f,
+    val opacity: Float = 1f,
+    val note: String = "",
+)
+
+@Serializable
+data class CodiceExportMode(
+    val name: String = "",
+    val hide: List<String> = emptyList(),
+    val show: List<String> = emptyList(),
+    val reinforce: CodiceExportReinforce = CodiceExportReinforce(),
+)
+
+@Serializable
 data class CodiceTokens(
     @SerialName("schema_version") val schemaVersion: String = "1.0",
+    @SerialName("kit_version") val kitVersion: String = "1.0",
     val palette: Map<String, CodicePaletteColor> = emptyMap(),
     val periods: Map<String, CodicePeriodStyle> = emptyMap(),
     @SerialName("period_aliases") val periodAliases: Map<String, String> = emptyMap(),
     val fonts: Map<String, CodiceFontFamilySpec> = emptyMap(),
+    val brand: CodiceBrandSpec? = null,
+    @SerialName("export_mode") val exportMode: CodiceExportMode? = null,
 )
 
 @Serializable
@@ -146,6 +172,14 @@ data class CodiceRingText(
 )
 
 @Serializable
+data class CodiceAutoshrink(
+    val enabled: Boolean = false,
+    @SerialName("min_size_px") val minSizePx: Float = 0f,
+    val basis: String = "",
+    val note: String? = null,
+)
+
+@Serializable
 data class CodiceElement(
     val id: String,
     val type: String,
@@ -156,6 +190,7 @@ data class CodiceElement(
     val note: String? = null,
     val binding: String? = null,
     val role: String? = null,
+    @SerialName("export_emphasis") val exportEmphasis: Boolean = false,
     // image fields
     val layer: String? = null,
     val fit: String? = null,
@@ -170,6 +205,7 @@ data class CodiceElement(
     val text: String? = null,
     val placeholder: Boolean = false,
     val font: CodiceFontSpec? = null,
+    val autoshrink: CodiceAutoshrink? = null,
     val underline: Boolean = false,
     val align: String? = null,
     // photo_slot fields
