@@ -249,7 +249,6 @@ private fun rememberLockScreenCoverPainter(artwork: String?): Painter? {
         if (artwork.isNullOrBlank()) null else ImageRequest.Builder(context)
             .data(artwork)
             .size(800, 800)
-            .crossfade(false)
             .build()
     }
     val painter = rememberAsyncImagePainter(request)
