@@ -78,6 +78,12 @@ val ResumeOnBluetoothConnectKey = booleanPreferencesKey("resumeOnBluetoothConnec
 val KeepScreenOn = booleanPreferencesKey("keepScreenOn")
 val LockScreenArtworkKey = booleanPreferencesKey("lockScreenArtwork")
 val LockScreenNotificationBadgeKey = booleanPreferencesKey("lockScreenNotificationBadge")
+val LockScreenFailureTimestampsKey = stringPreferencesKey("lockScreenFailureTimestamps")
+val LockScreenSafeModeUntilKey = longPreferencesKey("lockScreenSafeModeUntil")
+val LockScreenLastFailureAtKey = longPreferencesKey("lockScreenLastFailureAt")
+val LockScreenLastFailureReasonKey = stringPreferencesKey("lockScreenLastFailureReason")
+val LockScreenPendingLaunchAtKey = longPreferencesKey("lockScreenPendingLaunchAt")
+val LockScreenPermissionSignatureKey = stringPreferencesKey("lockScreenPermissionSignature")
 val DeveloperModeKey = booleanPreferencesKey("developerMode")
 val EnableSettingsPopupKey = booleanPreferencesKey("enableSettingsPopup")
 
