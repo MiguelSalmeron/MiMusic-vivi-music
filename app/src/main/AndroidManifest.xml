@@ -61,6 +61,7 @@
 
         <activity
             android:name=".playback.LockScreenActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|fontScale|density"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
