@@ -408,6 +408,16 @@
     <string name="lock_screen_notif_indicator_off">Desactivado por defecto · Solo cuenta las notificaciones; nunca lee su contenido. Requiere acceso a notificaciones.</string>
     <string name="lock_screen_notif_single">1 notificación</string>
     <string name="lock_screen_notif_plural">%d notificaciones</string>
+    <string name="lock_screen_status_active">Activo</string>
+    <string name="lock_screen_status_disabled">Desactivado</string>
+    <string name="lock_screen_status_safe_mode">Modo seguro hasta %1$s por errores</string>
+    <string name="lock_screen_last_failure">Último fallo: %1$s · %2$s</string>
+    <string name="lock_screen_failure_start">no se pudo iniciar la actividad</string>
+    <string name="lock_screen_failure_timeout">la actividad no confirmó el lanzamiento</string>
+    <string name="lock_screen_failure_debug">fallo simulado</string>
+    <string name="lock_screen_failure_unknown">error desconocido</string>
+    <string name="lock_screen_reset">Restablecer carátula</string>
+    <string name="lock_screen_reset_desc">Cierra la carátula, limpia el modo seguro y vuelve a comprobar los permisos.</string>
     <string name="decryption_library">Biblioteca de descifrado</string>
     <string name="decryption_library_newpipe">Extractor de NewPipe (oficial)</string>
     <string name="decryption_library_newpipe_desc">Biblioteca oficial de TeamNewPipe. Se mantiene actualizada con los cambios de YouTube. Recomendada como opción predeterminada. Usa automáticamente la API de PipePipe si ocurre un fallo.</string>

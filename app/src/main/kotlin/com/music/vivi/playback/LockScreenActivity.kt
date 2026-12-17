@@ -118,6 +118,8 @@ class LockScreenActivity : ComponentActivity() {
     private var musicService: MusicService? = null
     private var player: Player? = null
     private var forceShow = false
+    private var visibleSinceElapsedMs = 0L
+    private var finishingForDismiss = false
     private val handler = Handler(Looper.getMainLooper())
 
     private val progressTicker = object : Runnable {
@@ -134,17 +136,8 @@ class LockScreenActivity : ComponentActivity() {
 
     private val lockStateTicker = object : Runnable {
         override fun run() {
-            val interactive = getSystemService(PowerManager::class.java)?.isInteractive == true
-            val keyguard = getSystemService(KeyguardManager::class.java)
-            if (!forceShow && interactive && keyguard?.isKeyguardLocked == false) {
-                finishWithoutTransition()
-                return
-            }
-            val unlocked = keyguard?.isDeviceLocked == false
-            deviceUnlocked = unlocked
-            if (!unlocked && interactive) {
-                handler.postDelayed(this, LOCK_STATE_POLL_MS)
-            }
+            if (handleSelfHeal()) return
+            handler.postDelayed(this, LOCK_STATE_POLL_MS)
         }
     }
 
@@ -179,12 +172,31 @@ class LockScreenActivity : ComponentActivity() {
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_USER_PRESENT -> if (!forceShow) finishWithoutTransition()
+                Intent.ACTION_USER_PRESENT -> {
+                    finishingForDismiss = false
+                    resetLockCycleState()
+                    finishWithoutTransition()
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    finishingForDismiss = false
+                    resetLockCycleState()
+                    finishWithoutTransition()
+                }
                 Intent.ACTION_TIME_TICK,
                 Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED,
                 -> publishClock()
             }
+        }
+    }
+
+    private val resetReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_LOCK_SCREEN_RESET) return
+            Timber.tag(TAG).d("Lock screen artwork closing: manual reset")
+            finishingForDismiss = false
+            resetLockCycleState()
+            finishWithoutTransition()
         }
     }
 
@@ -195,6 +207,7 @@ class LockScreenActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         forceShow = intent.getBooleanExtra(EXTRA_FORCE, false)
+        LockScreenGuard.confirmLaunch(this)
         publishClock()
         publishAnimationsEnabled()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -208,15 +221,20 @@ class LockScreenActivity : ComponentActivity() {
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
+        val resetFilter = IntentFilter(ACTION_LOCK_SCREEN_RESET)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(systemReceiver, filter, RECEIVER_NOT_EXPORTED)
+            registerReceiver(resetReceiver, resetFilter, RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(systemReceiver, filter)
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(resetReceiver, resetFilter)
         }
         setContent { IosLockScreenContent(host = this) }
     }
@@ -225,12 +243,14 @@ class LockScreenActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         forceShow = intent.getBooleanExtra(EXTRA_FORCE, false)
+        LockScreenGuard.confirmLaunch(this)
         publishClock()
         player?.let { render(it) }
     }
 
     override fun onStart() {
         super.onStart()
+        visibleSinceElapsedMs = SystemClock.elapsedRealtime()
         isVisible = true
         publishClock()
         bound = bindService(
@@ -243,27 +263,24 @@ class LockScreenActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         publishAnimationsEnabled()
+        LockScreenGuard.confirmLaunch(this)
         handler.removeCallbacks(lockStateTicker)
-        val keyguard = getSystemService(KeyguardManager::class.java)
-        val interactive = getSystemService(PowerManager::class.java)?.isInteractive == true
-        if (!forceShow && interactive && keyguard?.isKeyguardLocked == false) {
-            finishWithoutTransition()
-            return
-        }
-        val unlocked = keyguard?.isDeviceLocked == false
-        deviceUnlocked = unlocked
-        if (!unlocked && interactive) {
-            handler.postDelayed(lockStateTicker, LOCK_STATE_POLL_MS)
-        }
+        if (handleSelfHeal()) return
+        handler.postDelayed(lockStateTicker, LOCK_STATE_POLL_MS)
     }
 
     override fun onPause() {
         handler.removeCallbacks(lockStateTicker)
         super.onPause()
+        if (getSystemService(PowerManager::class.java)?.isInteractive == false) {
+            finishingForDismiss = false
+            finishWithoutTransition()
+        }
     }
 
     override fun onStop() {
         isVisible = false
+        visibleSinceElapsedMs = 0L
         handler.removeCallbacks(lockStateTicker)
         handler.removeCallbacks(progressTicker)
         if (bound) {
@@ -274,12 +291,40 @@ class LockScreenActivity : ComponentActivity() {
             bound = false
         }
         super.onStop()
+        if (!isChangingConfigurations) {
+            finishWithoutTransition()
+        }
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(lockStateTicker)
+        handler.removeCallbacks(progressTicker)
         isVisible = false
+        visibleSinceElapsedMs = 0L
         runCatching { unregisterReceiver(systemReceiver) }
+        runCatching { unregisterReceiver(resetReceiver) }
+        resetLaunchThrottle()
+        if (!finishingForDismiss) resetLockCycleDismissal()
         super.onDestroy()
+    }
+
+    private fun handleSelfHeal(): Boolean {
+        val interactive = getSystemService(PowerManager::class.java)?.isInteractive == true
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        deviceUnlocked = keyguard?.isDeviceLocked == false
+        val reason = lockScreenExitReason(
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            visibleSinceElapsedMs = visibleSinceElapsedMs,
+            isInteractive = interactive,
+            isKeyguardLocked = keyguard?.isKeyguardLocked != false,
+            userPresent = false,
+            forceShow = forceShow,
+        )
+        if (reason == LockScreenExitReason.NONE) return false
+        Timber.tag(TAG).d("Lock screen artwork closing: %s", reason)
+        finishingForDismiss = false
+        finishWithoutTransition()
+        return true
     }
 
     private fun render(active: Player) {
@@ -352,12 +397,13 @@ class LockScreenActivity : ComponentActivity() {
     }
 
     fun dismissToSystemLockScreen() {
+        finishingForDismiss = true
         dismissedForCurrentLockCycle = true
         finishWithoutTransition()
     }
 
     private fun finishWithoutTransition() {
-        finish()
+        if (!isFinishing) finishAndRemoveTask()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         } else {
@@ -396,7 +442,17 @@ class LockScreenActivity : ComponentActivity() {
             }
 
         @Volatile
-        var dismissedForCurrentLockCycle: Boolean = false
+        private var dismissedUntilElapsedMs: Long = 0L
+
+        var dismissedForCurrentLockCycle: Boolean
+            get() = lockScreenDismissBlocked(SystemClock.elapsedRealtime(), dismissedUntilElapsedMs)
+            private set(value) {
+                dismissedUntilElapsedMs = if (value) {
+                    lockScreenDismissDeadline(SystemClock.elapsedRealtime())
+                } else {
+                    0L
+                }
+            }
 
         private val lastLaunchElapsed = AtomicLong(0L)
 
@@ -420,7 +476,17 @@ class LockScreenActivity : ComponentActivity() {
             }
 
         fun resetLockCycleDismissal() {
-            dismissedForCurrentLockCycle = false
+            dismissedUntilElapsedMs = 0L
+        }
+
+        fun resetLaunchThrottle() {
+            lastLaunchElapsed.set(0L)
+        }
+
+        fun resetLockCycleState() {
+            visible.set(false)
+            lastLaunchElapsed.set(0L)
+            dismissedUntilElapsedMs = 0L
         }
 
         fun show(context: Context) {
@@ -450,6 +516,17 @@ class LockScreenActivity : ComponentActivity() {
             if (!lockScreenLaunchThrottleAllows(now, last)) return
             if (!lastLaunchElapsed.compareAndSet(last, now)) return
 
+            val state = LockScreenGuard.resolveState(context)
+            if (!lockScreenLaunchAllowed(state, System.currentTimeMillis())) {
+                Timber.tag(TAG).d(
+                    "Lock screen artwork skipped: safeModeUntil=%d pendingLaunch=%d",
+                    state.safeModeUntilMs,
+                    state.pendingLaunchAtMs,
+                )
+                return
+            }
+
+            LockScreenGuard.markLaunchPending(context)
             val launch = Intent(context, LockScreenActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -461,6 +538,7 @@ class LockScreenActivity : ComponentActivity() {
                 context.startActivity(launch)
             } catch (error: Exception) {
                 Timber.tag(TAG).w(error, "Lock screen startActivity blocked; keeping media notification")
+                LockScreenGuard.recordFailure(context, LOCK_SCREEN_FAILURE_REASON_START_EXCEPTION)
             }
         }
     }

@@ -39,6 +39,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import android.text.format.DateFormat
 import androidx.navigation.NavController
 import com.music.vivi.BuildConfig
 import com.music.vivi.LocalPlayerAwareWindowInsets
@@ -61,8 +62,17 @@ import com.music.vivi.constants.EnableGoogleCastKey
 import com.music.vivi.constants.HistoryDuration
 import com.music.vivi.constants.KeepScreenOn
 import com.music.vivi.constants.LockScreenArtworkKey
+import com.music.vivi.constants.LockScreenLastFailureAtKey
+import com.music.vivi.constants.LockScreenLastFailureReasonKey
 import com.music.vivi.constants.LockScreenNotificationBadgeKey
+import com.music.vivi.constants.LockScreenSafeModeUntilKey
+import com.music.vivi.playback.LOCK_SCREEN_FAILURE_REASON_CONFIRM_TIMEOUT
+import com.music.vivi.playback.LOCK_SCREEN_FAILURE_REASON_DEBUG
+import com.music.vivi.playback.LOCK_SCREEN_FAILURE_REASON_START_EXCEPTION
+import com.music.vivi.playback.LockScreenGuard
 import com.music.vivi.playback.LockScreenNotificationService
+import com.music.vivi.playback.MiuiLockOpState
+import com.music.vivi.playback.miuiLockPermissionState
 import com.music.vivi.playback.batteryOptimizationIgnored
 import com.music.vivi.playback.lockScreenAllCorePermissionsGranted
 import com.music.vivi.playback.lockScreenArtworkTargetValue
@@ -91,6 +101,7 @@ import com.music.vivi.ui.component.Material3SettingsItem
 import com.music.vivi.ui.utils.backToMain
 import com.music.vivi.utils.rememberEnumPreference
 import com.music.vivi.utils.rememberPreference
+import java.util.Date
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -209,6 +220,19 @@ fun PlayerSettings(
         LockScreenNotificationBadgeKey,
         defaultValue = false
     )
+    val (safeModeUntilMs, _) = rememberPreference(
+        LockScreenSafeModeUntilKey,
+        defaultValue = 0L
+    )
+    val (lastFailureAtMs, _) = rememberPreference(
+        LockScreenLastFailureAtKey,
+        defaultValue = 0L
+    )
+    val (lastFailureReason, _) = rememberPreference(
+        LockScreenLastFailureReasonKey,
+        defaultValue = ""
+    )
+    var lockScreenStatusNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var hasOverlayPermission by remember { mutableStateOf(overlayPermissionGranted(context)) }
     var hasMiuiLockPermissions by remember { mutableStateOf(miuiLockPermissionsGranted(context)) }
     var hasAllCorePermissions by remember {
@@ -221,10 +245,12 @@ fun PlayerSettings(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasOverlayPermission = overlayPermissionGranted(context)
-                hasMiuiLockPermissions = miuiLockPermissionsGranted(context)
+                hasMiuiLockPermissions = miuiLockPermissionState(context) == MiuiLockOpState.GRANTED
                 hasAllCorePermissions = lockScreenAllCorePermissionsGranted(context)
                 hasBatteryUnrestricted = batteryOptimizationIgnored(context)
                 hasNotifListener = LockScreenNotificationService.isEnabled(context)
+                lockScreenStatusNowMs = System.currentTimeMillis()
+                LockScreenGuard.onPermissionsChanged(context)
                 if (lockScreenArtwork && !hasAllCorePermissions) {
                     onLockScreenArtworkChange(false)
                 }
@@ -260,6 +286,42 @@ fun PlayerSettings(
                 openMiuiLockPermissionSettings(context)
             }
         }
+    }
+    val resetLockScreenArtwork: () -> Unit = {
+        LockScreenGuard.requestReset(context)
+        lockScreenStatusNowMs = System.currentTimeMillis()
+        hasOverlayPermission = overlayPermissionGranted(context)
+        hasMiuiLockPermissions = miuiLockPermissionState(context) == MiuiLockOpState.GRANTED
+        hasAllCorePermissions = lockScreenAllCorePermissionsGranted(context)
+        hasBatteryUnrestricted = batteryOptimizationIgnored(context)
+    }
+    val lockScreenTimeFormat = DateFormat.getTimeFormat(context)
+    val lockScreenSafeModeActive = safeModeUntilMs > lockScreenStatusNowMs
+    val lockScreenStatusText = when {
+        lockScreenSafeModeActive -> stringResource(
+            R.string.lock_screen_status_safe_mode,
+            lockScreenTimeFormat.format(Date(safeModeUntilMs)),
+        )
+        !hasAllCorePermissions -> stringResource(R.string.lock_screen_requires_permission)
+        lockScreenArtwork -> stringResource(R.string.lock_screen_status_active)
+        else -> stringResource(R.string.lock_screen_status_disabled)
+    }
+    val lockScreenLastFailureText = if (lastFailureAtMs > 0L) {
+        val failureTime = lockScreenTimeFormat.format(Date(lastFailureAtMs))
+        val failureReason = when (lastFailureReason) {
+            LOCK_SCREEN_FAILURE_REASON_START_EXCEPTION -> stringResource(R.string.lock_screen_failure_start)
+            LOCK_SCREEN_FAILURE_REASON_CONFIRM_TIMEOUT -> stringResource(R.string.lock_screen_failure_timeout)
+            LOCK_SCREEN_FAILURE_REASON_DEBUG -> stringResource(R.string.lock_screen_failure_debug)
+            else -> stringResource(R.string.lock_screen_failure_unknown)
+        }
+        stringResource(R.string.lock_screen_last_failure, failureTime, failureReason)
+    } else {
+        null
+    }
+    val lockScreenFailureDescription: (@Composable () -> Unit)? = if (lockScreenLastFailureText != null) {
+        { Text(lockScreenLastFailureText) }
+    } else {
+        null
     }
     val (historyDuration, onHistoryDurationChange) = rememberPreference(
         HistoryDuration,
@@ -982,6 +1044,19 @@ fun PlayerSettings(
                         )
                     },
                     onClick = { updateLockScreenArtwork(!lockScreenArtwork) },
+                    isExpressive = true
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.ic_lock_screen),
+                    title = { Text(lockScreenStatusText) },
+                    description = lockScreenFailureDescription,
+                    isExpressive = true
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lock_open),
+                    title = { Text(stringResource(R.string.lock_screen_reset)) },
+                    description = { Text(stringResource(R.string.lock_screen_reset_desc)) },
+                    onClick = resetLockScreenArtwork,
                     isExpressive = true
                 )
             ) + buildList {

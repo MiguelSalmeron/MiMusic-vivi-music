@@ -349,6 +349,16 @@
     <string name="lock_screen_notif_indicator_off">Off by default · Counts notifications only; never reads their content. Requires notification access.</string>
     <string name="lock_screen_notif_single">1 notification</string>
     <string name="lock_screen_notif_plural">%d notifications</string>
+    <string name="lock_screen_status_active">Active</string>
+    <string name="lock_screen_status_disabled">Off</string>
+    <string name="lock_screen_status_safe_mode">Safe mode until %1$s after errors</string>
+    <string name="lock_screen_last_failure">Last failure: %1$s · %2$s</string>
+    <string name="lock_screen_failure_start">activity could not start</string>
+    <string name="lock_screen_failure_timeout">activity did not confirm launch</string>
+    <string name="lock_screen_failure_debug">simulated failure</string>
+    <string name="lock_screen_failure_unknown">unknown error</string>
+    <string name="lock_screen_reset">Reset lock screen artwork</string>
+    <string name="lock_screen_reset_desc">Closes the artwork, clears safe mode and checks permissions again.</string>
 
     <string name="crossfade">Crossfade</string>
     <string name="crossfade_desc">Crossfade between songs</string>
