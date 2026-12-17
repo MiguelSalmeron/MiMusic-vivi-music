@@ -25,6 +25,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
 import androidx.datastore.preferences.core.edit
@@ -549,7 +550,12 @@ class MusicService :
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)
         }
-        registerReceiver(screenStateReceiver, filter)
+        ContextCompat.registerReceiver(
+            this,
+            screenStateReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         screenStateReceiverRegistered = true
     }
 
@@ -566,12 +572,12 @@ class MusicService :
     private fun ensureLockScreenResetReceiverRegistered() {
         if (lockScreenResetReceiverRegistered) return
         val filter = IntentFilter(ACTION_LOCK_SCREEN_RESET)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(lockScreenResetReceiver, filter, RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(lockScreenResetReceiver, filter)
-        }
+        ContextCompat.registerReceiver(
+            this,
+            lockScreenResetReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         lockScreenResetReceiverRegistered = true
     }
 

@@ -100,6 +100,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import com.music.vivi.R
 import com.music.vivi.constants.LockScreenArtworkKey
@@ -227,15 +228,18 @@ class LockScreenActivity : ComponentActivity() {
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
         val resetFilter = IntentFilter(ACTION_LOCK_SCREEN_RESET)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(systemReceiver, filter, RECEIVER_NOT_EXPORTED)
-            registerReceiver(resetReceiver, resetFilter, RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(systemReceiver, filter)
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(resetReceiver, resetFilter)
-        }
+        ContextCompat.registerReceiver(
+            this,
+            systemReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        ContextCompat.registerReceiver(
+            this,
+            resetReceiver,
+            resetFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         setContent { IosLockScreenContent(host = this) }
     }
 
