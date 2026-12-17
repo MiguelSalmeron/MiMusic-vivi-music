@@ -10,7 +10,7 @@
 
         <receiver
             android:name=".debug.LockScreenDebugReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="com.music.vivi.debug.SIMULATE_LOCKSCREEN_FAILURE" />
             </intent-filter>
