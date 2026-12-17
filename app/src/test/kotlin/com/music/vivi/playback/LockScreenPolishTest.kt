@@ -35,4 +35,10 @@ class LockScreenPolishTest {
         assertTrue(lockScreenAnimationsEnabled(animatorDurationScale = 1f))
         assertTrue(lockScreenAnimationsEnabled(animatorDurationScale = 0.5f))
     }
+
+    @Test
+    fun crossfadeLasts350MsAndIsInstantWhenAnimationsAreOff() {
+        assertEquals(350, lockScreenCrossfadeDurationMs(animationsEnabled = true))
+        assertEquals(0, lockScreenCrossfadeDurationMs(animationsEnabled = false))
+    }
 }

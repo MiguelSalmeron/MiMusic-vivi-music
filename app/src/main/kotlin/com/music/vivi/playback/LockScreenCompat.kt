@@ -93,3 +93,8 @@ internal fun lockScreenCoverScale(playing: Boolean): Float =
 
 internal fun lockScreenAnimationsEnabled(animatorDurationScale: Float): Boolean =
     animatorDurationScale > 0f
+
+internal const val LOCK_SCREEN_CROSSFADE_MS = 350
+
+internal fun lockScreenCrossfadeDurationMs(animationsEnabled: Boolean): Int =
+    if (animationsEnabled) LOCK_SCREEN_CROSSFADE_MS else 0

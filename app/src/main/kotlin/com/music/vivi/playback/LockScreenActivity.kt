@@ -39,7 +39,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -82,12 +81,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -105,13 +101,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
 import com.music.vivi.R
 import com.music.vivi.constants.LockScreenArtworkKey
 import com.music.vivi.extensions.currentMetadata
 import com.music.vivi.extensions.togglePlayPause
-import com.music.vivi.ui.utils.rememberAmbientBlurredBitmap
 import com.music.vivi.utils.ViviPrefCache
 import timber.log.Timber
 import java.time.LocalDateTime
@@ -572,7 +565,6 @@ private fun launchFirstValidSettingsIntent(context: Context, intents: List<Inten
 
 @Composable
 private fun IosLockScreenContent(host: LockScreenActivity) {
-    val context = LocalContext.current
     val title = LockScreenActivity.trackTitle
     val artist = LockScreenActivity.artist
     val artwork = LockScreenActivity.artwork
@@ -586,13 +578,6 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
     val pendingNotifications by LockScreenNotificationService.pendingCount.collectAsState()
     val unlockActionLabel = stringResource(R.string.lock_screen_unlock)
     val dismissActionLabel = stringResource(R.string.lock_screen_dismiss)
-
-    // Shared CPU-blurred dithered ambient backdrop (<3ms on Dispatchers.Default, zero RenderEffect)
-    val blurredBackdrop = rememberAmbientBlurredBitmap(
-        imageUrl = artwork,
-        size = 72,
-        blurRadius = 5,
-    )
 
     val targetCoverScale = lockScreenCoverScale(playing)
     // animateFloatAsState starts at its target value, so opening the cover never animates
@@ -658,28 +643,11 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                 onDragCancel = { verticalDrag = 0f },
             )
         }
-        Crossfade(
-            targetState = blurredBackdrop,
-            animationSpec = tween(420),
-            label = "iosLockBackdrop",
+        LockScreenCrossfadedBackdrop(
+            imageUrl = artwork,
+            animationsEnabled = LockScreenActivity.animationsEnabled,
             modifier = Modifier.fillMaxSize(),
-        ) { backdrop ->
-            if (backdrop != null) {
-                Image(
-                    bitmap = backdrop,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.Medium,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF0A0A0D)),
-                )
-            }
-        }
+        )
 
         // iOS depth tint scrim
         Box(
@@ -785,17 +753,12 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                         onClick = { host.dismissToSystemLockScreen() },
                     ),
             ) {
-                if (artwork != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(artwork)
-                            .size(800, 800)
-                            .build(),
-                        contentDescription = stringResource(R.string.album_art),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                LockScreenCrossfadedCover(
+                    artwork = artwork,
+                    animationsEnabled = LockScreenActivity.animationsEnabled,
+                    contentDescription = stringResource(R.string.album_art),
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
             if (layout.scrollable) {
