@@ -502,6 +502,7 @@ class MusicService :
                     // screen is off; on SCREEN_ON it only relaunches if playback is active or
                     // paused for less than the 3 min grace window.
                     LockScreenActivity.resetLockCycleState()
+                    LockScreenGuard.clearPendingLaunch(this@MusicService)
                     if (!player.isPlaying) {
                         scope.launch(Dispatchers.IO) {
                             discordRpc?.closeRPC()
@@ -522,6 +523,7 @@ class MusicService :
                 Intent.ACTION_USER_PRESENT -> {
                     lockScreenLaunchJob?.cancel()
                     LockScreenActivity.resetLockCycleState()
+                    LockScreenGuard.clearPendingLaunch(this@MusicService)
                 }
             }
         }

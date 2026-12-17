@@ -242,5 +242,71 @@ class LockScreenRecoveryTest {
         assertTrue(decodeLockScreenFailures("bad,123").containsExactly(123L))
     }
 
+    @Test
+    fun confirmedLaunchClearsPendingAndResetsFailureCounter() {
+        val state = LockScreenGuardState(
+            failureTimestampsMs = listOf(1_000L, 2_000L),
+            lastFailureAtMs = 2_000L,
+            lastFailureReason = "second",
+            pendingLaunchAtMs = 3_000L,
+            permissionSignature = "sig",
+        )
+        val confirmed = confirmLockScreenLaunch(state)
+        assertEquals(0L, confirmed.pendingLaunchAtMs)
+        assertTrue(confirmed.failureTimestampsMs.isEmpty())
+        assertEquals(0L, confirmed.safeModeUntilMs)
+        assertEquals(2_000L, confirmed.lastFailureAtMs)
+        assertEquals("second", confirmed.lastFailureReason)
+        assertEquals(confirmed, confirmLockScreenLaunch(confirmed))
+    }
+
+    @Test
+    fun clearingPendingLaunchDoesNotTouchFailureCounter() {
+        val state = LockScreenGuardState(
+            failureTimestampsMs = listOf(1_000L, 2_000L),
+            lastFailureAtMs = 2_000L,
+            pendingLaunchAtMs = 3_000L,
+        )
+        val cleared = clearLockScreenPendingLaunch(state)
+        assertEquals(0L, cleared.pendingLaunchAtMs)
+        assertEquals(listOf(1_000L, 2_000L), cleared.failureTimestampsMs)
+        assertEquals(2_000L, cleared.lastFailureAtMs)
+        assertTrue(clearLockScreenPendingLaunch(cleared) === cleared)
+    }
+
+    @Test
+    fun clockRollbackResetsCircuitBreakerState() {
+        val tripped = LockScreenGuardState(
+            failureTimestampsMs = listOf(9_000L, 9_500L),
+            safeModeUntilMs = 100_000L,
+            lastFailureAtMs = 10_000L,
+            lastFailureReason = "error",
+            pendingLaunchAtMs = 10_000L,
+            permissionSignature = "sig",
+        )
+        assertEquals(
+            LockScreenGuardState(),
+            resetLockScreenGuardOnClockRollback(tripped, nowMs = 9_999L),
+        )
+        assertEquals(tripped, resetLockScreenGuardOnClockRollback(tripped, nowMs = 10_000L))
+        assertEquals(tripped, resetLockScreenGuardOnClockRollback(tripped, nowMs = 11_000L))
+
+        val pendingOnly = LockScreenGuardState(
+            failureTimestampsMs = listOf(1_000L),
+            pendingLaunchAtMs = 5_000L,
+        )
+        assertEquals(
+            LockScreenGuardState(),
+            resetLockScreenGuardOnClockRollback(pendingOnly, nowMs = 4_000L),
+        )
+
+        val failureInFuture = LockScreenGuardState(failureTimestampsMs = listOf(8_000L))
+        assertEquals(
+            LockScreenGuardState(),
+            resetLockScreenGuardOnClockRollback(failureInFuture, nowMs = 7_000L),
+        )
+        assertEquals(LockScreenGuardState(), resetLockScreenGuardOnClockRollback(LockScreenGuardState(), nowMs = 1L))
+    }
+
     private fun List<Long>.containsExactly(value: Long): Boolean = size == 1 && first() == value
 }

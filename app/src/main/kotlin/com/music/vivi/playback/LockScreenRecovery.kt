@@ -145,4 +145,20 @@ internal fun lockScreenExpiredPendingFailure(
         null
     }
 
+internal fun confirmLockScreenLaunch(state: LockScreenGuardState): LockScreenGuardState =
+    state.copy(pendingLaunchAtMs = 0L, failureTimestampsMs = emptyList())
+
+internal fun clearLockScreenPendingLaunch(state: LockScreenGuardState): LockScreenGuardState =
+    if (state.pendingLaunchAtMs == 0L) state else state.copy(pendingLaunchAtMs = 0L)
+
+internal fun resetLockScreenGuardOnClockRollback(
+    state: LockScreenGuardState,
+    nowMs: Long,
+): LockScreenGuardState {
+    val recordedInFuture = state.lastFailureAtMs > nowMs ||
+        state.pendingLaunchAtMs > nowMs ||
+        state.failureTimestampsMs.any { timestamp -> timestamp > nowMs }
+    return if (recordedInFuture) resetLockScreenGuard() else state
+}
+
 internal fun resetLockScreenGuard(): LockScreenGuardState = LockScreenGuardState()

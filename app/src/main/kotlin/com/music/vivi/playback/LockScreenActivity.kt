@@ -303,6 +303,7 @@ class LockScreenActivity : ComponentActivity() {
         visibleSinceElapsedMs = 0L
         runCatching { unregisterReceiver(systemReceiver) }
         runCatching { unregisterReceiver(resetReceiver) }
+        LockScreenGuard.clearPendingLaunch(this)
         resetLaunchThrottle()
         if (!finishingForDismiss) resetLockCycleDismissal()
         super.onDestroy()
@@ -398,6 +399,7 @@ class LockScreenActivity : ComponentActivity() {
 
     fun dismissToSystemLockScreen() {
         finishingForDismiss = true
+        LockScreenGuard.clearPendingLaunch(this)
         dismissedForCurrentLockCycle = true
         finishWithoutTransition()
     }
@@ -431,7 +433,7 @@ class LockScreenActivity : ComponentActivity() {
     companion object {
         private const val TAG = "LockScreen"
         private const val EXTRA_FORCE = "force"
-        private const val LOCK_STATE_POLL_MS = 400L
+        private const val LOCK_STATE_POLL_MS = 1000L
 
         private val visible = AtomicBoolean(false)
 

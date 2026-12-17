@@ -64,7 +64,8 @@ internal object LockScreenGuard {
     private fun resolvedState(context: Context, state: LockScreenGuardState): LockScreenGuardState {
         val now = System.currentTimeMillis()
         val signature = lockScreenPermissionSignature(context)
-        val expired = expireLockScreenSafeMode(state, now)
+        val rolledBack = resetLockScreenGuardOnClockRollback(state, now)
+        val expired = expireLockScreenSafeMode(rolledBack, now)
         val permissionCleared = clearSafeModeOnPermissionChange(expired, signature)
         return lockScreenExpiredPendingFailure(permissionCleared, now, signature) ?: permissionCleared
     }
@@ -174,8 +175,25 @@ internal object LockScreenGuard {
             pendingJob = null
             val base = stateLocked(app)
             if (base.pendingLaunchAtMs != 0L) {
-                cleared = base.copy(pendingLaunchAtMs = 0L)
+                cleared = confirmLockScreenLaunch(base)
                 cached = cleared
+            }
+        }
+        cleared?.let { persist(app, it) }
+    }
+
+    fun clearPendingLaunch(context: Context) {
+        val app = context.applicationContext
+        var cleared: LockScreenGuardState? = null
+        synchronized(lock) {
+            pendingToken = 0L
+            pendingJob?.cancel()
+            pendingJob = null
+            val base = stateLocked(app)
+            val next = clearLockScreenPendingLaunch(base)
+            if (next != base) {
+                cleared = next
+                cached = next
             }
         }
         cleared?.let { persist(app, it) }
