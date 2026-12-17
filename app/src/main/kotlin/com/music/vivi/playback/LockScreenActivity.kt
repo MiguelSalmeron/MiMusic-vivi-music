@@ -24,6 +24,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.format.DateFormat
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -316,7 +317,7 @@ class LockScreenActivity : ComponentActivity() {
 
     private fun publishClock() {
         val now = LocalDateTime.now()
-        clock = now.format(clockFormatter)
+        clock = formatLockScreenClock(now, DateFormat.is24HourFormat(this))
         val rawDate = now.format(dateFormatterForLocale(Locale.getDefault()))
         dateLine = rawDate.replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
@@ -405,8 +406,6 @@ class LockScreenActivity : ComponentActivity() {
         var dateLine by mutableStateOf("")
         var positionMs by mutableLongStateOf(0L)
         var durationMs by mutableLongStateOf(0L)
-
-        private val clockFormatter = DateTimeFormatter.ofPattern("H:mm")
 
         private fun dateFormatterForLocale(locale: Locale): DateTimeFormatter =
             if (locale.language == "es") {

@@ -4,6 +4,8 @@ import android.app.AppOpsManager
 import android.os.Build
 import com.music.vivi.widget.MusicWidgetReceiver
 import com.music.vivi.widget.TurntableWidgetReceiver
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 internal fun canUseShowWhenLockedApi(sdkInt: Int): Boolean =
     sdkInt >= Build.VERSION_CODES.O_MR1
@@ -76,3 +78,9 @@ internal fun lockScreenLayoutMetrics(
         scrollable = safeHeight < 600f || safeWidth > safeHeight || scale > 1.3f,
     )
 }
+
+internal fun lockScreenClockPattern(is24Hour: Boolean): String =
+    if (is24Hour) "H:mm" else "h:mm"
+
+internal fun formatLockScreenClock(now: LocalDateTime, is24Hour: Boolean): String =
+    now.format(DateTimeFormatter.ofPattern(lockScreenClockPattern(is24Hour)))
