@@ -1230,7 +1230,10 @@ class MusicService :
                         if (hasAudioFocus && wasPlayingBeforeAudioFocusLoss && !player.isPlaying) {
                             // Don't start local playback if casting
                             if (castConnectionHandler?.isCasting?.value != true) {
-                                player.play()
+                                runCatching { player.play() }
+                                    .onFailure {
+                                        Timber.tag(TAG).w(it, "Could not resume playback on focus gain")
+                                    }
                             }
                             wasPlayingBeforeAudioFocusLoss = false
                         }
@@ -2298,7 +2301,11 @@ class MusicService :
 
         if (playWhenReady) {
             lastPausedElapsedMs = 0L
-            startService(Intent(this, MusicService::class.java))
+            try {
+                startService(Intent(this, MusicService::class.java))
+            } catch (error: Exception) {
+                Timber.tag(TAG).w(error, "startService failed in onPlayWhenReadyChanged")
+            }
         } else if (player.mediaItemCount > 0 &&
             player.playbackState != Player.STATE_IDLE &&
             player.playbackState != Player.STATE_ENDED
