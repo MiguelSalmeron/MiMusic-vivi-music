@@ -573,7 +573,7 @@ object CodiceCardBinder {
             } else {
                 texts["playlist_${i}_kicker"] = "cinta ${romanNumerals[i - 1].lowercase(Locale.ROOT)}"
                 texts["playlist_${i}_name"] = row.name
-                texts["playlist_${i}_cassette_title"] = row.name.lowercase(Locale.getDefault()).take(18)
+                texts["playlist_${i}_cassette_title"] = row.name.lowercase(Locale.getDefault())
                 texts["playlist_${i}_meta"] = row.meta
                 photos["playlist_cover_$i"] = row.coverUrl?.takeIf { it.isNotBlank() }
                 initials["playlist_cover_$i"] = firstLetter(row.name)

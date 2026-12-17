@@ -45,7 +45,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Composable
@@ -62,7 +61,12 @@ internal fun CodiceCardView(
     val tokens = remember(store) { store.tokens() }
     val animations = remember(store) { store.animations() }
     val layout = remember(store, cardData.slug) { store.layout(cardData.slug) }
-    val cardAnimations = remember(animations, cardData.slug) { animations.cards[cardData.slug.slug].orEmpty() }
+    val cardAnimations = remember(animations, cardData.slug, cardData.periodKey) {
+        CodiceAnimationEngine.activeEntranceAnimations(
+            animations.cards[cardData.slug.slug].orEmpty(),
+            cardData.periodKey,
+        )
+    }
     val painter = remember(store) { CodiceCanvasPainter(store) }
     val locale = remember(context) { context.resources.configuration.locales[0] ?: Locale.getDefault() }
 
@@ -75,19 +79,14 @@ internal fun CodiceCardView(
         CodiceAnimationEngine.maxDurationMs(cardAnimations, cardData.periodKey, orientation = "portrait")
     }
 
-    var elapsedMs by remember(cardData.slug, cardData.cardIndex, reduceMotion) {
+    val animate = isVisible && !reduceMotion && maxAnimMs > 0L
+    var elapsedMs by remember(cardData.slug, cardData.cardIndex, cardData.periodKey, reduceMotion) {
         mutableLongStateOf(if (reduceMotion) Long.MAX_VALUE else 0L)
     }
 
-    LaunchedEffect(isVisible, reduceMotion, cardData.slug, cardData.cardIndex) {
-        if (reduceMotion || maxAnimMs <= 0L) {
-            elapsedMs = Long.MAX_VALUE
-            return@LaunchedEffect
-        }
-        if (!isVisible) {
-            elapsedMs = 0L
-            return@LaunchedEffect
-        }
+    LaunchedEffect(animate, cardData.slug, cardData.cardIndex, cardData.periodKey, maxAnimMs) {
+        if (!animate) return@LaunchedEffect
+        elapsedMs = 0L
         val startNanos = withFrameNanos { it }
         while (true) {
             val nowNanos = withFrameNanos { it }
@@ -106,21 +105,16 @@ internal fun CodiceCardView(
     val shareContentDescription = stringResource(R.string.recap_share_slide)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val viewportW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-        val viewportH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-        val designW = layout.portrait.width.toFloat().coerceAtLeast(1f)
-        val designH = layout.portrait.height.toFloat().coerceAtLeast(1f)
-        // Uniform scale fitting width while keeping 1080×1920 aspect ratio (and never overflowing height).
-        val scale = min(viewportW / designW, viewportH / designH)
-        val scaledW = designW * scale
-        val scaledH = designH * scale
-        val offsetX = (viewportW - scaledW) / 2f
-        val offsetY = (viewportH - scaledH) / 2f
+        val designW = layout.portrait.width.toFloat()
+        val designH = layout.portrait.height.toFloat()
+        val (scale, offsetX, offsetY) = layout.portrait.fit(
+            constraints.maxWidth.toFloat(),
+            constraints.maxHeight.toFloat(),
+        )
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawIntoCanvas { canvas ->
                 val native = canvas.nativeCanvas
-                painter.drawTiledBackground(native, size.width, size.height)
 
                 val checkpoint = native.save()
                 native.translate(offsetX, offsetY)

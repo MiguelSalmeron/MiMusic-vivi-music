@@ -17,6 +17,34 @@ import org.junit.Test
 class RecapBrandingAndNavigationTest {
 
     @Test
+    fun hidesPlayerAndNavigationOnlyOnWrappedRoutes() {
+        assertTrue(isWrappedRoute("wrapped"))
+        assertTrue(isWrappedRoute("wrapped/2026-H1"))
+        assertTrue(isWrappedRoute("wrapped/{periodKey}"))
+        assertFalse(isWrappedRoute("home"))
+        assertFalse(isWrappedRoute("wrapped-history"))
+        assertFalse(isWrappedRoute(null))
+    }
+
+    @Test
+    fun soundtrackUsesTopSongForOpeningAndMissingTracks() {
+        val state = WrappedState(
+            topSongs = listOf(RecapSong("main", "Title", null, "", 5, null)),
+            trackMap = mapOf(
+                RecapSlideType.MINUTES to "intro",
+                RecapSlideType.TOP_ARTIST to "artist",
+                RecapSlideType.PROFILE to " ",
+            ),
+        )
+        assertEquals("main", state.soundtrackFor(RecapSlideType.MINUTES))
+        assertEquals("artist", state.soundtrackFor(RecapSlideType.TOP_ARTIST))
+        assertEquals("main", state.soundtrackFor(RecapSlideType.PROFILE))
+        assertEquals("main", state.soundtrackFor(RecapSlideType.SUMMARY))
+        assertEquals("intro", state.copy(topSongs = emptyList()).soundtrackFor(RecapSlideType.MINUTES))
+        assertEquals(null, WrappedState().soundtrackFor(RecapSlideType.MINUTES))
+    }
+
+    @Test
     fun wrappedRepositoryMessagesDoNotContainLegacyBrandOrGuilt() {
         val testMinutes = listOf(30L, 500L, 2500L, 8000L, 25000L, 60000L)
         for (m in testMinutes) {

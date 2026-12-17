@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +21,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,16 +58,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
 import androidx.navigation.NavController
 import com.music.vivi.LocalPlayerConnection
 import com.music.vivi.R
 import com.music.vivi.constants.AccountNameKey
+import com.music.vivi.ui.screens.wrapped.codice.CodiceAnimationEngine
 import com.music.vivi.ui.screens.wrapped.codice.CodiceAssetStore
 import com.music.vivi.ui.screens.wrapped.codice.CodiceCanvasPainter
 import com.music.vivi.ui.screens.wrapped.codice.CodiceCardBinder
@@ -120,11 +124,10 @@ fun WrappedScreen(periodKey: String, navController: NavController) {
     val restrictPortrait = LocalConfiguration.current.screenWidthDp < 600
     val windowInfo = LocalWindowInfo.current
     val activity = view.context as? Activity
-    val audioService = remember(periodKey, context) { WrappedAudioService(context) }
+    val audioService = remember(periodKey, context) { WrappedAudioService(context.applicationContext) }
     var lifecycleResumed by remember(lifecycle) {
         mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
-    var mainPlayerWasPlaying by remember { mutableStateOf(false) }
     val reduceMotion = remember(lifecycleResumed, context) { isSystemReduceMotionEnabled(context) }
 
     val (accountNamePref, _) = rememberPreference(AccountNameKey, "")
@@ -137,18 +140,18 @@ fun WrappedScreen(periodKey: String, navController: NavController) {
     }).collectAsStateWithLifecycle()
     val resolvedUserName = homeAccountName.takeIf { it.isNotBlank() } ?: accountNamePref.takeIf { it.isNotBlank() }
 
-    fun pauseMainPlayer() {
-        if (playerConnection?.isPlaying?.value == true) {
-            mainPlayerWasPlaying = true
-            playerConnection.pause()
+    DisposableEffect(playerConnection, periodKey) {
+        val pausedConnection = playerConnection?.takeIf { connection ->
+            val cast = connection.service.castConnectionHandler
+            if (cast?.isCasting?.value == true) {
+                cast.castIsPlaying.value
+            } else {
+                connection.service.isPlayerReady.value && connection.player.playWhenReady &&
+                    connection.player.playbackState != Player.STATE_ENDED
+            }
         }
-    }
-
-    fun restoreMainPlayer() {
-        if (mainPlayerWasPlaying) {
-            playerConnection?.play()
-            mainPlayerWasPlaying = false
-        }
+        pausedConnection?.pause()
+        onDispose { pausedConnection?.play() }
     }
 
     DisposableEffect(activity, lifecycle, audioService) {
@@ -156,12 +159,10 @@ fun WrappedScreen(periodKey: String, navController: NavController) {
         val wasKeepingScreenOn = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val insetsController = window?.let { WindowCompat.getInsetsController(it, view) }
-        val systemBars = WindowInsetsCompat.Type.systemBars()
         val prevLightStatus = insetsController?.isAppearanceLightStatusBars
         val prevLightNav = insetsController?.isAppearanceLightNavigationBars
         insetsController?.isAppearanceLightStatusBars = true
         insetsController?.isAppearanceLightNavigationBars = true
-        insetsController?.hide(systemBars)
 
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -179,10 +180,8 @@ fun WrappedScreen(periodKey: String, navController: NavController) {
             if (!wasKeepingScreenOn) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (prevLightStatus != null) insetsController.isAppearanceLightStatusBars = prevLightStatus
             if (prevLightNav != null) insetsController.isAppearanceLightNavigationBars = prevLightNav
-            insetsController?.show(systemBars)
             lifecycle.removeObserver(observer)
             audioService.release()
-            restoreMainPlayer()
         }
     }
 
@@ -209,8 +208,6 @@ fun WrappedScreen(periodKey: String, navController: NavController) {
                 isForeground = lifecycleResumed && windowInfo.isWindowFocused,
                 userName = resolvedUserName,
                 userAvatarUrl = accountImageUrl,
-                onUnmute = ::pauseMainPlayer,
-                onMute = ::restoreMainPlayer,
             )
         }
     }
@@ -225,8 +222,6 @@ private fun WrappedScreenContent(
     isForeground: Boolean,
     userName: String?,
     userAvatarUrl: String?,
-    onUnmute: () -> Unit,
-    onMute: () -> Unit,
 ) {
     val context = LocalContext.current
     val windowInfo = LocalWindowInfo.current
@@ -268,7 +263,7 @@ private fun WrappedScreenContent(
     val activeCard = cards.getOrNull(page)?.takeIf { resumeApplied }
     val audioPaused = !isForeground || isHolding || isSharing || isClosing ||
         pagerState.isScrollInProgress || activeCard == null
-    val track = activeCard?.let { state.trackMap[it.representativeSlide] }
+    val track = activeCard?.let { state.soundtrackFor(it.representativeSlide) }
     val periodLabel = period?.label(context).orEmpty()
     val shareError = stringResource(R.string.recap_share_failed)
 
@@ -283,20 +278,22 @@ private fun WrappedScreenContent(
     LaunchedEffect(activeCard, page, cards.size) {
         if (activeCard != null) viewModel.onPageChanged(page, cards.size)
     }
-    LaunchedEffect(isMuted, activeCard != null) {
-        if (!isMuted && activeCard != null) onUnmute()
-    }
-    LaunchedEffect(audioPaused) {
-        if (audioPaused) audioService.pause() else audioService.resume()
-    }
-    LaunchedEffect(activeCard, track) {
+    LaunchedEffect(audioService, activeCard != null, track) {
         if (activeCard != null) audioService.playTrack(track)
+    }
+    LaunchedEffect(audioService, audioPaused) {
+        if (audioPaused) audioService.pause() else audioService.resume()
     }
 
     fun moveToPage(target: Int) {
         if (!resumeApplied || target !in cards.indices || pagerState.isScrollInProgress || isSharing || isClosing) return
         scope.launch {
-            if (reduceMotion) pagerState.scrollToPage(target) else pagerState.animateScrollToPage(target)
+            if (reduceMotion) {
+                pagerState.scrollToPage(target)
+            } else {
+                val entries = store.animations().cards[cards[page].slug.slug].orEmpty()
+                pagerState.animateScrollToPage(target, animationSpec = tween(CodiceAnimationEngine.pageTurnMs(entries)))
+            }
         }
     }
 
@@ -341,7 +338,7 @@ private fun WrappedScreenContent(
     Box(Modifier.fillMaxSize()) {
         CodicePaperBackdrop(store, Modifier.matchParentSize())
 
-        Column(Modifier.fillMaxSize().displayCutoutPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().displayCutoutPadding()) {
             if (cards.isNotEmpty()) {
                 StoryProgressBar(
                     page = page,
@@ -365,34 +362,20 @@ private fun WrappedScreenContent(
                 canShare = activeCard != null,
                 isSharing = isSharing,
                 onShare = ::shareCard,
-                onToggleAudio = if (activeCard == null) null else {
-                    {
-                        val wasMuted = isMuted
-                        if (wasMuted) onUnmute()
-                        audioService.toggleMute()
-                        if (!wasMuted) onMute()
-                    }
-                },
+                onToggleAudio = if (activeCard == null) null else audioService::toggleMute,
                 onClose = ::closeRecap,
                 contentColor = inkColor,
                 badgeBackground = accentColor.copy(alpha = 0.14f),
                 badgeTextColor = accentColor,
                 showPeriodLabel = cards.isEmpty(),
+                notice = when {
+                    !ready -> null
+                    state.needsBackfill -> stringResource(R.string.mimusic_needs_backfill_banner)
+                    state.localOnly -> stringResource(R.string.mimusic_local_only_banner)
+                    else -> null
+                },
                 modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp),
             )
-
-            if (ready && (state.needsBackfill || state.localOnly)) {
-                Text(
-                    text = stringResource(
-                        if (state.needsBackfill) R.string.mimusic_needs_backfill_banner
-                        else R.string.mimusic_local_only_banner,
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = sepiaColor,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
 
             val belowThreshold = state.belowThreshold
             when {
@@ -456,17 +439,23 @@ private fun WrappedScreenContent(
                                 if (!resumeApplied) {
                                     alpha = 0f
                                 } else if (!reduceMotion) {
-                                    // page_turn from animations.json: horizontal slide + fade, no 3D deformation
-                                    val offset = pagerState.getOffsetDistanceInPages(index).coerceIn(-1f, 1f)
+                                    val offset = (index - pagerState.currentPage - pagerState.currentPageOffsetFraction)
+                                        .coerceIn(-1f, 1f)
                                     val distance = offset.absoluteValue
-                                    translationX = -offset * size.width * 0.12f
-                                    alpha = (1f - 0.65f * distance).coerceIn(0f, 1f)
+                                    translationX = -offset * size.width * 0.92f
+                                    scaleX = 1f - distance * 0.045f
+                                    scaleY = scaleX
+                                    alpha = if (index == pagerState.currentPage || index == pagerState.settledPage) {
+                                        1f - distance
+                                    } else {
+                                        0f
+                                    }
                                 }
                             },
                         ) {
                             CodiceCardView(
                                 cardData = cards[index],
-                                isVisible = resumeApplied && index == page,
+                                isVisible = resumeApplied && index == pagerState.currentPage,
                                 reduceMotion = reduceMotion,
                                 onShareClick = ::shareCard,
                                 modifier = Modifier.fillMaxSize(),
@@ -479,7 +468,7 @@ private fun WrappedScreenContent(
 
         SnackbarHost(
             hostState = snackbar,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
         )
     }
 }
