@@ -531,7 +531,12 @@ private fun launchFirstValidSettingsIntent(context: Context, intents: List<Inten
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
             return
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Timber.tag("LockScreen").w(
+                error,
+                "Settings intent could not be launched: %s",
+                intent.action ?: intent.component?.flattenToShortString(),
+            )
         }
     }
 }
