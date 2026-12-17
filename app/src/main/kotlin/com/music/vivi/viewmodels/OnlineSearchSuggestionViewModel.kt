@@ -95,7 +95,12 @@ constructor(
                         ids.take(9).mapNotNull { id ->
                             database.getSongByIdBlocking(id)?.let { song ->
                                 EventWithSong(
-                                    com.music.vivi.db.entities.Event(songId = id, timestamp = java.time.LocalDateTime.now(), playTime = 0),
+                                    com.music.vivi.db.entities.Event(
+                                        songId = id,
+                                        timestamp = java.time.LocalDateTime.now(),
+                                        playTime = 0,
+                                        eventUuid = java.util.UUID.nameUUIDFromBytes("suggestion:$id".toByteArray()).toString(),
+                                    ),
                                     song
                                 )
                             }

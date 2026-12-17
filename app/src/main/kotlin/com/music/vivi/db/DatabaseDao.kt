@@ -1207,8 +1207,15 @@ interface DatabaseDao {
     fun lastEvent(): Flow<EventWithSong?>
 
     /** Backfill: Room events after [afterId], ascending by primary key. */
-    @Query("SELECT * FROM event WHERE id > :afterId ORDER BY id ASC LIMIT :limit")
+    @Query("SELECT * FROM event WHERE id > :afterId AND playTime > 0 ORDER BY id ASC LIMIT :limit")
     fun eventsAfterId(afterId: Long, limit: Int): List<Event>
+
+    @Query("""
+        SELECT * FROM event WHERE owner_user_id = :userId
+        AND synced_user_id IS NULL AND sync_rejected_reason IS NULL
+        AND playTime > 0 ORDER BY id LIMIT :limit
+    """)
+    fun pendingListenEvents(userId: String, limit: Int): List<Event>
 
     @Query("SELECT COUNT(*) FROM event")
     fun eventCount(): Flow<Int>

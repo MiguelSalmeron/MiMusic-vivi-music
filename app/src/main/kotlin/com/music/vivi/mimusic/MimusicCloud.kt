@@ -734,6 +734,43 @@ class MimusicCloud internal constructor(
         return text.trim().toIntOrNull() ?: 0
     }
 
+    data class ListenUpload(val draft: ListenEventDraft, val isLegacy: Boolean)
+
+    @Serializable
+    data class IngestResult(
+        val position: Int,
+        val id: String,
+        val status: String,
+        @SerialName("remote_id") val remoteId: String?,
+        val reason: String?,
+        val retryable: Boolean,
+    )
+
+    @Serializable
+    data class IngestReceipt(
+        val received: Int,
+        val inserted: Int,
+        val duplicates: Int,
+        val rejected: Int,
+        val results: List<IngestResult>,
+    )
+
+    suspend fun ingestListenEventsV2(userId: String, batch: List<ListenUpload>): IngestReceipt {
+        val cfg = config() ?: error("no config")
+        val payload = buildIngestPayload(batch)
+        val (status, text) = authedRequest(cfg, "ingest_listen_events_v2") { access ->
+            check(jwtSub(access) == userId) { "Listen upload account changed" }
+            http.post("${cfg.supabaseUrl}/rest/v1/rpc/ingest_listen_events_v2") {
+                header("apikey", cfg.anonKey)
+                header("Authorization", "Bearer $access")
+                contentType(ContentType.Application.Json)
+                setBody(payload)
+            }
+        }
+        check(status.isSuccess()) { "ingest_listen_events_v2 $status" }
+        return parseIngestReceipt(text, batch)
+    }
+
     suspend fun statsBounds(): JsonObject? {
         val cfg = config() ?: return null
         if (tokens() == null) return null
@@ -970,13 +1007,46 @@ class MimusicCloud internal constructor(
             put("device_label", d.deviceLabel)
             if (includeMeta) {
                 put("device_id", d.deviceId?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("artist_id", d.artistId?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("album_id", d.albumId?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("artist_id", d.artistId?.trim()?.takeIf(artistPattern::matches)?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("album_id", d.albumId?.trim()?.takeIf(albumPattern::matches)?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("album_title", d.albumTitle?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("thumbnail_url", d.thumbnailUrl?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("context_name", d.contextName?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("is_video", d.isVideo)
             }
+        }
+
+        private val artistPattern = Regex("UC[A-Za-z0-9_-]{22}")
+        private val albumPattern = Regex("MPRE[A-Za-z0-9_-]+")
+
+        internal fun buildIngestPayload(batch: List<ListenUpload>): JsonObject {
+            require(batch.size in 1..500)
+            val events = batch.map { (draft, legacy) ->
+                require(draft.playedMs > 0)
+                require(UUID.fromString(draft.id).toString() == draft.id)
+                val row = buildListenEventRow("", draft, true)
+                JsonObject((row - "user_id") + ("is_legacy" to JsonPrimitive(legacy)))
+            }
+            return buildJsonObject { put("p_events", JsonArray(events)) }
+        }
+
+        internal fun parseIngestReceipt(text: String, batch: List<ListenUpload>): IngestReceipt {
+            val receipt = defaultJson.decodeFromString<IngestReceipt>(text)
+            val results = receipt.results
+            require(receipt.received == batch.size && results.size == batch.size)
+            results.forEachIndexed { index, result ->
+                require(result.position == index && result.id == batch[index].draft.id)
+                when (result.status) {
+                    "inserted" -> require(result.remoteId == result.id && !result.retryable)
+                    "duplicate" -> require(!result.retryable && UUID.fromString(result.remoteId).toString() == result.remoteId)
+                    "rejected" -> require(result.remoteId == null && !result.reason.isNullOrBlank())
+                    else -> error("Unknown listen receipt status")
+                }
+            }
+            require(results.count { it.status == "inserted" } == receipt.inserted)
+            require(results.count { it.status == "duplicate" } == receipt.duplicates)
+            require(results.count { it.status == "rejected" } == receipt.rejected)
+            return receipt
         }
 
         fun newEventId(): String = UUID.randomUUID().toString()
