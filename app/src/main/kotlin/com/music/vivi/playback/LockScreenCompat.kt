@@ -25,3 +25,8 @@ internal fun combineMiuiLockOpStates(states: List<MiuiLockOpState>): MiuiLockOpS
     states.any { it == MiuiLockOpState.DENIED } -> MiuiLockOpState.DENIED
     else -> MiuiLockOpState.UNKNOWN
 }
+
+internal fun lockScreenArtworkTargetValue(
+    requested: Boolean,
+    allCorePermissionsGranted: Boolean,
+): Boolean = requested && allCorePermissionsGranted

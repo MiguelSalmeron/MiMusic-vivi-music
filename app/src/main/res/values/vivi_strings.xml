@@ -332,6 +332,7 @@
     <string name="keep_screen_on_when_player_is_expanded">Keep screen on when player is expanded</string>
     <string name="lock_screen_artwork">iOS lock screen player</string>
     <string name="lock_screen_artwork_desc">Show the iOS-style album artwork and controls on your lock screen while music is active.</string>
+    <string name="lock_screen_requires_permission">Requires permission to work</string>
     <string name="lock_screen_overlay_permission">Display over other apps</string>
     <string name="lock_screen_overlay_permission_desc">Required on Android 13 so the lock screen opens reliably when locking from any app.</string>
     <string name="lock_screen_miui_permission">Allow Xiaomi lock screen permissions</string>

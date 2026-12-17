@@ -48,6 +48,14 @@ class LockScreenCompatTest {
     }
 
     @Test
+    fun lockScreenSwitchOnlyPersistsOnWhenPermissionsGranted() {
+        assertTrue(lockScreenArtworkTargetValue(requested = true, allCorePermissionsGranted = true))
+        assertFalse(lockScreenArtworkTargetValue(requested = true, allCorePermissionsGranted = false))
+        assertFalse(lockScreenArtworkTargetValue(requested = false, allCorePermissionsGranted = true))
+        assertFalse(lockScreenArtworkTargetValue(requested = false, allCorePermissionsGranted = false))
+    }
+
+    @Test
     fun miuiLockStateCombinesOpsFailClosed() {
         assertEquals(
             MiuiLockOpState.GRANTED,
