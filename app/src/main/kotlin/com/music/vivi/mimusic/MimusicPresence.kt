@@ -2,6 +2,10 @@ package com.music.vivi.mimusic
 
 import android.content.Context
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -47,13 +51,21 @@ object MimusicPresence {
     val cardFlow: StateFlow<MimusicCloud.DevicePresence?> = _card.asStateFlow()
     val card: MimusicCloud.DevicePresence? get() = _card.value
 
-    private val dismissed = mutableSetOf<String>()
+    private val dismissed = ConcurrentHashMap.newKeySet<String>()
     private val lastLocalPlayMs = AtomicLong(0)
     private val lastPushMs = AtomicLong(0)
     private val realtimeStarted = AtomicBoolean(false)
     private var wsJob: Job? = null
     private var socket: WebSocket? = null
     private var pauseCallback: (() -> Unit)? = null
+
+    private val FLEXIBLE_OFFSET_FORMATTER: DateTimeFormatter = DateTimeFormatterBuilder()
+        .append(DateTimeFormatter.ISO_LOCAL_DATE)
+        .optionalStart().appendLiteral('T').optionalEnd()
+        .optionalStart().appendLiteral(' ').optionalEnd()
+        .append(DateTimeFormatter.ISO_LOCAL_TIME)
+        .appendPattern("[XXX][XX][X]")
+        .toFormatter()
 
     fun setPauseHandler(handler: (() -> Unit)?) {
         pauseCallback = handler
@@ -68,10 +80,20 @@ object MimusicPresence {
         _card.value = null
     }
 
-    fun isLive(p: MimusicCloud.DevicePresence): Boolean {
+    fun isLive(p: MimusicCloud.DevicePresence, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (!p.isPlaying) return false
         val updated = parseInstantMs(p.updatedAt) ?: return false
-        return System.currentTimeMillis() - updated < 45_000
+        return nowMs - updated < 45_000
+    }
+
+    /** Stops Realtime and clears all cached remote presence state on sign-out. */
+    fun reset() {
+        stopRealtime()
+        rows.set(emptyList())
+        dismissed.clear()
+        _card.value = null
+        lastLocalPlayMs.set(0)
+        lastPushMs.set(0)
     }
 
     fun pullAndStart(context: Context) {
@@ -163,17 +185,27 @@ object MimusicPresence {
         val p = card ?: return
         dismiss()
         val videoId = p.videoId?.takeIf { it.isNotBlank() } ?: return
-        var at = p.positionMs.toLong().coerceAtLeast(0)
-        if (isLive(p)) {
-            val client = parseInstantMs(p.clientUpdatedAt) ?: 0L
-            at += (System.currentTimeMillis() - client).coerceAtLeast(0)
-        }
-        p.durationMs?.takeIf { it > 0 }?.let { at = at.coerceAtMost(it.toLong()) }
+        val at = computeListenHerePositionMs(p)
         onPlay(videoId, p.title.orEmpty(), p.artist.orEmpty(), at, p.durationMs?.toLong())
         markLocalPlay()
         scope.launch {
             MimusicSync.cloud(context).requestPause(p.deviceId)
         }
+    }
+
+    internal fun computeListenHerePositionMs(
+        p: MimusicCloud.DevicePresence,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Long {
+        var at = p.positionMs.toLong().coerceAtLeast(0)
+        if (isLive(p, nowMs)) {
+            val client = parseInstantMs(p.clientUpdatedAt)
+            if (client != null) {
+                at += (nowMs - client).coerceAtLeast(0)
+            }
+        }
+        p.durationMs?.takeIf { it > 0 }?.let { at = at.coerceAtMost(it.toLong()) }
+        return at
     }
 
     private fun key(p: MimusicCloud.DevicePresence) =
@@ -183,8 +215,8 @@ object MimusicPresence {
         val others = rows.get().filter { it.deviceId != myId && !it.videoId.isNullOrBlank() }
         // Obey pause on our row.
         rows.get().find { it.deviceId == myId }?.pauseRequestedAt?.let { req ->
-            val reqMs = parseInstantMs(req) ?: 0L
-            if (reqMs > lastLocalPlayMs.get()) {
+            val reqMs = parseInstantMs(req)
+            if (reqMs != null && reqMs > lastLocalPlayMs.get()) {
                 Timber.tag(TAG).i("request_pause received; pausing local playback")
                 pauseCallback?.invoke()
             }
@@ -275,19 +307,25 @@ object MimusicPresence {
             }
         }
 
-        socket = client.newWebSocket(req, listener)
-        // Heartbeat loop until closed.
-        var ref = 2
-        while (!closed.get()) {
-            delay(25.seconds)
-            if (closed.get()) break
-            val hb = buildJsonObject {
-                put("topic", "phoenix")
-                put("event", "heartbeat")
-                putJsonObject("payload") {}
-                put("ref", (ref++).toString())
+        val ws = client.newWebSocket(req, listener)
+        socket = ws
+        try {
+            // Heartbeat loop until closed or cancelled.
+            var ref = 2
+            while (!closed.get()) {
+                delay(25.seconds)
+                if (closed.get()) break
+                val hb = buildJsonObject {
+                    put("topic", "phoenix")
+                    put("event", "heartbeat")
+                    putJsonObject("payload") {}
+                    put("ref", (ref++).toString())
+                }
+                if (!ws.send(hb.toString())) break
             }
-            socket?.send(hb.toString()) ?: break
+        } finally {
+            ws.close(1000, "stop")
+            if (socket === ws) socket = null
         }
         return joined.get()
     }
@@ -317,9 +355,22 @@ object MimusicPresence {
         upsertRow(row, myId)
     }
 
-    private fun parseInstantMs(s: String): Long? = runCatching {
-        Instant.parse(s.trim()).toEpochMilli()
-    }.getOrNull()
+    /**
+     * Parses RFC 3339 / Postgres `timestamptz` strings (`+00:00`, `-06:00`, `Z`, `+00`, with or
+     * without fractional seconds) compatibly across Android API 26–33 where `Instant.parse`
+     * rejects explicit offsets like `+00:00`.
+     */
+    internal fun parseInstantMs(s: String): Long? {
+        val trimmed = s.trim()
+        if (trimmed.isEmpty()) return null
+        return runCatching {
+            OffsetDateTime.parse(trimmed).toInstant().toEpochMilli()
+        }.recoverCatching {
+            OffsetDateTime.parse(trimmed, FLEXIBLE_OFFSET_FORMATTER).toInstant().toEpochMilli()
+        }.recoverCatching {
+            Instant.parse(trimmed).toEpochMilli()
+        }.getOrNull()
+    }
 
     private fun encode(s: String): String = java.net.URLEncoder.encode(s, Charsets.UTF_8.name())
 

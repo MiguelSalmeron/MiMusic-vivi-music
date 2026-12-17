@@ -165,6 +165,7 @@ import com.music.vivi.ui.menu.YouTubeAlbumMenu
 import com.music.vivi.ui.menu.YouTubeArtistMenu
 import com.music.vivi.ui.menu.YouTubePlaylistMenu
 import com.music.vivi.ui.menu.YouTubeSongMenu
+import com.music.vivi.ui.screens.wrapped.isWrappedRoute
 import com.music.vivi.ui.utils.SnapLayoutInfoProvider
 import com.music.vivi.ui.utils.resize
 import com.music.vivi.utils.listItemShape
@@ -634,7 +635,8 @@ fun HomeScreen(
     }
 
     val showPresence by rememberPreference(MimusicPresenceBannerKey, DEFAULT_MIMUSIC_PRESENCE_BANNER)
-    val presenceCard = if (showPresence) MimusicPresence.cardFlow.collectAsStateWithLifecycle().value else null
+    val inWrapped = isWrappedRoute(backStackEntry?.destination?.route)
+    val presenceCard = if (showPresence && !inWrapped) MimusicPresence.cardFlow.collectAsStateWithLifecycle().value else null
     val bannerSpace by animateDpAsState(
         targetValue = if (presenceCard == null) 0.dp else PresenceBannerSpace,
         label = "presenceSpace",
@@ -2074,30 +2076,32 @@ fun HomeScreen(
                 }
             )
 
-            PresenceBanner(
-                card = presenceCard,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                onDismiss = MimusicPresence::dismiss,
-                onListen = {
-                    MimusicPresence.listenHere(context) { videoId, t, artist, posMs, durMs ->
-                        val meta = MediaMetadata(
-                            id = videoId,
-                            title = t,
-                            artists = listOf(
-                                MediaMetadata.Artist(id = null, name = artist.ifBlank { "—" }),
-                            ),
-                            duration = (((durMs ?: 0L) / 1000L).coerceAtLeast(0L)).toInt(),
-                        )
-                        playerConnection.playQueue(YouTubeQueue(WatchEndpoint(videoId = videoId), meta))
-                        if (posMs > 0) {
-                            scope.launch {
-                                delay(1_500)
-                                playerConnection.seekTo(posMs)
+            if (!inWrapped) {
+                PresenceBanner(
+                    card = presenceCard,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    onDismiss = MimusicPresence::dismiss,
+                    onListen = {
+                        MimusicPresence.listenHere(context) { videoId, t, artist, posMs, durMs ->
+                            val meta = MediaMetadata(
+                                id = videoId,
+                                title = t,
+                                artists = listOf(
+                                    MediaMetadata.Artist(id = null, name = artist.ifBlank { "—" }),
+                                ),
+                                duration = (((durMs ?: 0L) / 1000L).coerceAtLeast(0L)).toInt(),
+                            )
+                            playerConnection.playQueue(YouTubeQueue(WatchEndpoint(videoId = videoId), meta))
+                            if (posMs > 0) {
+                                scope.launch {
+                                    delay(1_500)
+                                    playerConnection.seekTo(posMs)
+                                }
                             }
                         }
-                    }
-                },
-            )
+                    },
+                )
+            }
         }
     }
 }

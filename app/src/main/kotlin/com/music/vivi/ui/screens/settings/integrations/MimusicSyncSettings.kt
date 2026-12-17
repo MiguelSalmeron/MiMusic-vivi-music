@@ -206,7 +206,7 @@ fun MimusicSyncSettings(
                             onSuccess = {
                                 idTokenInput = ""
                                 refreshSessionState()
-                                MimusicSync.pullResume(context)
+                                MimusicSync.onSignedIn(context)
                                 message = context.getString(R.string.mimusic_sync_sign_in_ok)
                             },
                             onFailure = { e ->
@@ -227,7 +227,7 @@ fun MimusicSyncSettings(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {
-                        cloud.signOut()
+                        MimusicSync.signOut(context)
                         refreshSessionState()
                         message = context.getString(R.string.mimusic_sync_signed_out)
                     },
@@ -263,7 +263,10 @@ fun MimusicSyncSettings(
             }
             Switch(
                 checked = cloudRecaps,
-                onCheckedChange = onCloudRecapsChange,
+                onCheckedChange = { enabled ->
+                    onCloudRecapsChange(enabled)
+                    MimusicSync.invalidateRecapCaches()
+                },
             )
         }
 

@@ -22,6 +22,7 @@ import android.text.Layout
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.MetricAffectingSpan
@@ -43,6 +44,7 @@ class CodiceCanvasPainter(
         xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
     }
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     private var tileShaderCache: Pair<Bitmap, BitmapShader>? = null
 
@@ -159,7 +161,6 @@ class CodiceCanvasPainter(
                         periodKey = periodKey,
                         tokens = tokens,
                         alpha = anim.alpha,
-                        canvasWidth = portrait.width.toFloat(),
                     )
                 }
             } finally {
@@ -370,15 +371,12 @@ class CodiceCanvasPainter(
 
         val isInitialFallback = element.fallback == "inicial_del_nombre" || element.shape == "circle"
         if (isInitialFallback) {
-            textPaint.reset()
-            textPaint.isAntiAlias = true
-            textPaint.typeface = store.initialFallbackTypeface()
-            textPaint.color = inkColor
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = min(rect.width(), rect.height()) * 0.50f
-            val fm = textPaint.fontMetrics
+            fallbackPaint.typeface = store.initialFallbackTypeface()
+            fallbackPaint.color = inkColor
+            fallbackPaint.textSize = min(rect.width(), rect.height()) * 0.50f
+            val fm = fallbackPaint.fontMetrics
             val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
-            canvas.drawText(fallbackInitial, rect.centerX(), baseline, textPaint)
+            canvas.drawText(fallbackInitial, rect.centerX(), baseline, fallbackPaint)
         } else {
             // Cover fallback: parchment-cream inner rule + subtle ink musical note
             shapePaint.reset()
@@ -390,16 +388,13 @@ class CodiceCanvasPainter(
             val inner = RectF(rect).apply { inset(rect.width() * 0.1f, rect.height() * 0.1f) }
             canvas.drawRect(inner, shapePaint)
 
-            textPaint.reset()
-            textPaint.isAntiAlias = true
-            textPaint.typeface = store.placeholderNoteTypeface()
-            textPaint.color = sepiaColor
-            textPaint.alpha = 180
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = min(rect.width(), rect.height()) * 0.36f
-            val fm = textPaint.fontMetrics
+            fallbackPaint.typeface = store.placeholderNoteTypeface()
+            fallbackPaint.color = sepiaColor
+            fallbackPaint.alpha = 180
+            fallbackPaint.textSize = min(rect.width(), rect.height()) * 0.36f
+            val fm = fallbackPaint.fontMetrics
             val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
-            canvas.drawText("♪", rect.centerX(), baseline, textPaint)
+            canvas.drawText("♪", rect.centerX(), baseline, fallbackPaint)
         }
     }
 
@@ -514,7 +509,6 @@ class CodiceCanvasPainter(
         periodKey: CodicePeriodKey,
         tokens: CodiceTokens,
         alpha: Float,
-        canvasWidth: Float,
     ) {
         if (text.isBlank()) return
         val font = element.font ?: return
@@ -528,10 +522,11 @@ class CodiceCanvasPainter(
         }
 
         val effectiveAlign = resolveTextAlignment(element, font)
-        val box = adjustTextBoxForDynamicContent(element, rect, effectiveAlign, canvasWidth)
-        val maxBoxWidth = box.width().coerceAtLeast(1f)
+        val inset = if (font.style == "italic") font.sizePx * 0.055f else 0f
+        val maxBoxWidth = (rect.width() - 2f * inset).coerceAtLeast(1f)
 
         textPaint.reset()
+        textPaint.textAlign = Paint.Align.LEFT
         textPaint.isAntiAlias = true
         textPaint.isSubpixelText = true
         textPaint.typeface = store.typeface(font)
@@ -549,12 +544,12 @@ class CodiceCanvasPainter(
 
         val allowMultiLine = formatted.contains('\n') ||
             element.id in MULTI_LINE_TEXT_IDS ||
-            (font.lineHeight != null && box.height() >= font.sizePx * 1.45f)
+            (font.lineHeight != null && rect.height() >= font.sizePx * 1.45f)
         val maxLines = when {
             formatted.contains('\n') -> (formatted.count { it == '\n' } + 2).coerceAtMost(8)
             element.id == "colophon" -> 7
             element.id in TWO_LINE_TITLE_IDS -> 2
-            allowMultiLine -> (box.height() / (font.sizePx * (font.lineHeight ?: 1.15f))).roundToInt().coerceIn(2, 4)
+            allowMultiLine -> (rect.height() / (font.sizePx * (font.lineHeight ?: 1.15f))).roundToInt().coerceIn(2, 4)
             else -> 1
         }
 
@@ -562,15 +557,19 @@ class CodiceCanvasPainter(
 
         // Fit font size down gently if dynamic data would overflow the layout box
         var fittedSize = font.sizePx
-        val minSize = (font.sizePx * 0.45f).coerceAtLeast(16f)
+        val minSize = if (element.id.startsWith("top5_") || element.id in TWO_LINE_TITLE_IDS) {
+            font.sizePx * 0.72f
+        } else {
+            font.sizePx * 0.55f
+        }
         var staticLayout = buildStaticLayout(styledText, maxBoxWidth.roundToInt(), layoutAlign, font.lineHeight, maxLines)
-        val maxAllowedHeight = (box.height() * 1.18f).coerceAtLeast(font.sizePx * 1.25f)
+        val maxAllowedHeight = rect.height()
 
-        while (fittedSize > minSize) {
+        while (fittedSize > 1f) {
             val truncated = isLayoutTruncated(staticLayout, formatted.length)
-            val tooTall = staticLayout.height > maxAllowedHeight && maxLines > 1
-            if (!truncated && !tooTall) break
-            fittedSize = (fittedSize * 0.90f).coerceAtLeast(minSize)
+            val tooTall = staticLayout.height > maxAllowedHeight
+            if (!tooTall && (!truncated || fittedSize <= minSize)) break
+            fittedSize = (fittedSize * 0.90f).coerceAtLeast(if (tooTall) 1f else minSize)
             textPaint.textSize = fittedSize
             staticLayout = buildStaticLayout(styledText, maxBoxWidth.roundToInt(), layoutAlign, font.lineHeight, maxLines)
         }
@@ -579,57 +578,15 @@ class CodiceCanvasPainter(
         if (element.rotationDeg != 0f) {
             canvas.rotate(element.rotationDeg, rect.centerX(), rect.centerY())
         }
-        canvas.translate(box.left, box.top)
+        canvas.clipRect(rect)
+        canvas.translate(rect.left + inset, rect.top + (rect.height() - staticLayout.height) / 2f)
         staticLayout.draw(canvas)
         canvas.restoreToCount(checkpoint)
     }
 
     private fun resolveTextAlignment(element: CodiceElement, font: CodiceFontSpec): String {
         if (element.id.startsWith("row_") && element.id.endsWith("_value")) return "right"
-        return font.align
-    }
-
-    private fun adjustTextBoxForDynamicContent(
-        element: CodiceElement,
-        rect: RectF,
-        effectiveAlign: String,
-        canvasWidth: Float,
-    ): RectF {
-        val marginRight = canvasWidth - 64f
-        return when {
-            // Right-column table values: anchor to right edge and allow generous width leftward
-            element.id.startsWith("row_") && element.id.endsWith("_value") -> {
-                val rightEdge = min(rect.right, canvasWidth - 48f)
-                val minWidth = 420f
-                val leftEdge = (rightEdge - maxOf(rect.width(), minWidth)).coerceAtLeast(320f)
-                RectF(leftEdge, rect.top, rightEdge, rect.bottom)
-            }
-            // Hero titles measured tightly around sample copy in JSON: expand cleanly to page/sheet right edge
-            element.id in EXPAND_TO_MARGIN_IDS && effectiveAlign == "left" -> {
-                RectF(rect.left, rect.top, maxOf(rect.right, marginRight), rect.bottom)
-            }
-            element.id == "top_song_title" -> {
-                RectF(rect.left, rect.top, maxOf(rect.right, 970f), rect.bottom)
-            }
-            element.id.startsWith("playlist_") && element.id.endsWith("_name") -> {
-                RectF(rect.left, rect.top, maxOf(rect.right, rect.left + 360f), rect.bottom)
-            }
-            element.id == "slip_date" || element.id == "slip_desc" || element.id == "slip_time" -> {
-                RectF(rect.left, rect.top, maxOf(rect.right, 990f), rect.bottom)
-            }
-            element.id == "thanks" -> {
-                RectF(rect.left, rect.top, maxOf(rect.right, 770f), rect.bottom)
-            }
-            element.id == "stat_total" || element.id == "stat_minutes" -> {
-                RectF(rect.left, rect.top, maxOf(rect.right, rect.left + 640f), rect.bottom)
-            }
-            // Small centered labels like rpm/numeral: add slight horizontal breathing room so glyphs never clip
-            effectiveAlign == "center" && rect.width() < 200f -> {
-                val pad = 24f
-                RectF(rect.left - pad, rect.top, rect.right + pad, rect.bottom)
-            }
-            else -> rect
-        }
+        return element.align ?: font.align
     }
 
     private fun buildStaticLayout(
@@ -641,6 +598,7 @@ class CodiceCanvasPainter(
     ): StaticLayout {
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, textPaint, widthPx.coerceAtLeast(1))
             .setAlignment(align)
+            .setTextDirection(TextDirectionHeuristics.LTR)
             .setIncludePad(false)
             .setMaxLines(maxLines)
             .setEllipsize(TextUtils.TruncateAt.END)
@@ -767,16 +725,6 @@ class CodiceCanvasPainter(
             "margin_note",
             "footer_note",
             "note_days",
-        )
-        val EXPAND_TO_MARGIN_IDS = setOf(
-            "song_title",
-            "song_artist",
-            "artist_name",
-            "artist_stats",
-            "profile_name",
-            "profile_desc",
-            "intro",
-            "title",
         )
     }
 }

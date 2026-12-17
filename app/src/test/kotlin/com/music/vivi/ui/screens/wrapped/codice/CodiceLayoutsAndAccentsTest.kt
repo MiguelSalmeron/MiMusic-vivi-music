@@ -30,6 +30,89 @@ class CodiceLayoutsAndAccentsTest {
         File(appMainDir(), "assets/$relativePath").readText(Charsets.UTF_8)
 
     @Test
+    fun portraitElementsStayInsideCanvasDuringEntranceAndAtRest() {
+        val animations = CodiceParser.parseAnimations(readAsset("codice/animations.json"))
+        for (slug in CodiceCardSlug.entries) {
+            val portrait = CodiceParser.parseLayout(readAsset(slug.assetPath)).portrait
+            val entries = animations.cards.getValue(slug.slug)
+            val period = CodicePeriodKey.ANIO
+            val duration = CodiceAnimationEngine.maxDurationMs(entries, period)
+            assertTrue(duration > 0)
+            assertEquals(420, CodiceAnimationEngine.pageTurnMs(entries))
+            for (element in portrait.elements) {
+                val label = "${slug.slug}#${element.id}"
+                val box = element.rect
+                if (element.type == CodiceElement.TYPE_TEXT) {
+                    assertTrue("$label $box", box.w > 0 && box.h > 0)
+                }
+                for (point in listOfNotNull(element.from, element.to)) {
+                    assertTrue(label, point.x in 0f..1080f)
+                }
+                for (ms in (0L..duration step 50L) + Long.MAX_VALUE) {
+                    val anim = CodiceAnimationEngine.evaluateElement(
+                        element.id, 1f, null, period, entries, ms, false,
+                    )
+                    val expansion = box.w * (anim.scale - 1f) / 2f
+                    val left = box.x + anim.offsetX - expansion
+                    val right = box.right + anim.offsetX + expansion
+                    assertTrue("$label at $ms ms [$left, $right]", left >= 0f && right <= 1080f && right >= left)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun textBoxesClearOtherTextAndPhotosOnEveryCard() {
+        for (slug in CodiceCardSlug.entries) {
+            val elements = CodiceParser.parseLayout(readAsset(slug.assetPath)).portrait.elements
+            val content = elements.filter {
+                it.type == CodiceElement.TYPE_TEXT || it.type == CodiceElement.TYPE_PHOTO_SLOT
+            }
+            for (text in content.filter { it.type == CodiceElement.TYPE_TEXT }) {
+                for (other in content) {
+                    if (text == other) continue
+                    val a = text.rect
+                    val b = other.rect
+                    assertTrue(
+                        "${slug.slug} ${text.id} overlaps ${other.id}",
+                        a.right <= b.x || b.right <= a.x || a.bottom <= b.y || b.bottom <= a.y,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun topFiveTextFitsBetweenCoverAndCountAndIndexClearsSubtitle() {
+        val layout = CodiceParser.parseLayout(readAsset(CodiceCardSlug.TOP_5.assetPath))
+        val boxes = layout.portrait.elements.associate { it.id to it.rect }
+        assertTrue(boxes.getValue("title").right < boxes.getValue("subtitle").x)
+        for (row in 1..5) {
+            val photo = boxes.getValue("top5_thumb_$row")
+            val title = boxes.getValue("top5_title_$row")
+            val artist = boxes.getValue("top5_artist_$row")
+            val count = boxes.getValue("top5_plays_$row")
+            for (box in listOf(title, artist)) {
+                assertTrue("row $row", box.x > photo.right && box.right < count.x)
+            }
+            assertTrue(title.bottom < artist.y)
+        }
+    }
+
+    @Test
+    fun portraitFitsRedmiAndShorterViewportsWithoutCropping() {
+        val layout = CodiceParser.parseLayout(readAsset(CodiceCardSlug.TOP_CANCION.assetPath)).portrait
+        assertEquals(CodiceViewport(1f, 0f, 240f), layout.fit(1080f, 2400f))
+        assertEquals(CodiceViewport(1f, 0f, 40f), layout.fit(1080f, 2000f))
+        assertEquals(CodiceViewport(0.5f, 90f, 0f), layout.fit(720f, 960f))
+    }
+
+    @Test
+    fun localRecapThemeIsNotEmpty() {
+        assertTrue(File(appMainDir(), "res/raw/wrapped_theme.mp3").length() > 0)
+    }
+
+    @Test
     fun parsesAllTenPortraitLayoutsAndVerifiesLayersAndPhotoSlots() {
         val drawableDir = File(appMainDir(), "res/drawable-nodpi")
         assertTrue("drawable-nodpi must exist", drawableDir.isDirectory)

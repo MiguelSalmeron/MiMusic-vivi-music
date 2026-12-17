@@ -10,3 +10,6 @@ object WrappedConstants {
     val YEAR = Calendar.getInstance().get(Calendar.YEAR)
     val PLAYLIST_NAME = "MIMUSIC $YEAR"
 }
+
+internal fun isWrappedRoute(route: String?): Boolean =
+    route == "wrapped" || route?.startsWith("wrapped/") == true

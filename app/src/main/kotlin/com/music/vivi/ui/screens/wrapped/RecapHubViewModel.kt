@@ -11,10 +11,12 @@ import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.music.vivi.R
+import com.music.vivi.constants.CloudRecapsKey
 import com.music.vivi.constants.HideVideoSongsKey
 import com.music.vivi.constants.RecapNotificationsEnabledKey
 import com.music.vivi.constants.RecapNotificationsOfferedKey
 import com.music.vivi.db.DatabaseDao
+import com.music.vivi.mimusic.MimusicSync
 import com.music.vivi.utils.dataStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -23,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
@@ -44,8 +47,10 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.Locale
 import javax.inject.Inject
 
@@ -106,17 +111,24 @@ class RecapHubViewModel @Inject constructor(
     private val pages = combine(
         databaseDao.eventCount().debounce(200),
         preferences.map { it[HideVideoSongsKey] == true }.distinctUntilChanged(),
+        preferences.map { it[CloudRecapsKey] == true }.distinctUntilChanged(),
+        MimusicSync.recapCacheVersion,
         refresh,
-    ) { count, hideVideos, _ -> count to hideVideos }
-        .flatMapLatest { (count, hideVideos) ->
+    ) { count, hideVideos, cloudRecaps, _, _ -> Triple(count, hideVideos, cloudRecaps) }
+        .flatMapLatest { (count, hideVideos, cloudRecaps) ->
             flow {
                 val generation = artworkCache.updateAndGet {
                     ArtworkCache(generation = it.generation + 1, hideVideos = hideVideos)
                 }.generation
                 val now = LocalDateTime.now()
                 val locale = Locale.getDefault()
-                val firstEvent = if (count > 0) databaseDao.firstEvent().first() else null
-                val firstPlayedAt = firstEvent?.event?.timestamp
+                val roomFirst = if (count > 0) databaseDao.firstEvent().first()?.event?.timestamp else null
+                val cloudFirst = if (cloudRecaps) {
+                    recapSelector.bounds()?.firstAtMs?.let { ms ->
+                        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDateTime()
+                    }
+                } else null
+                val firstPlayedAt = listOfNotNull(roomFirst, cloudFirst).minOrNull()
                 val candidates = firstPlayedAt?.let { start ->
                     RecapPeriods.closedCandidates(now, locale)
                         .filter { it.endExclusive.isAfter(start) }
@@ -217,37 +229,41 @@ class RecapHubViewModel @Inject constructor(
 
         try {
             val artwork = withContext(Dispatchers.IO) {
-                val songs = async {
-                    databaseDao.mostPlayedSongsStats(
-                        fromTimeStamp = period.fromMillis - 1,
-                        toTimeStamp = period.toInclusiveMillis,
-                        limit = 2,
-                        excludeVideos = cache.hideVideos,
-                    ).first()
+                coroutineScope {
+                    val songs = async {
+                        recapSelector.top(
+                            kind = RecapTopKind.SONG,
+                            period = period,
+                            limit = 2,
+                            offset = 0,
+                            hideVideos = cache.hideVideos,
+                        )
+                    }
+                    val topArtist = async {
+                        recapSelector.top(
+                            kind = RecapTopKind.ARTIST,
+                            period = period,
+                            limit = 1,
+                            offset = 0,
+                            hideVideos = cache.hideVideos,
+                        ).firstOrNull()
+                    }
+                    val topSongs = songs.await()
+                    val song = topSongs.firstOrNull()
+                    val artist = topArtist.await()
+                    val covers = listOfNotNull(
+                        song?.thumbnailUrl,
+                        artist?.thumbnailUrl,
+                        topSongs.getOrNull(1)?.thumbnailUrl,
+                    ).filter { it.isNotBlank() }.distinct()
+                    RecapArtwork(
+                        coverUrl = covers.firstOrNull(),
+                        secondaryCoverUrl = covers.getOrNull(1).takeIf { period.isWrapped },
+                        highlightText = song?.let {
+                            listOfNotNull(it.title, it.subtitle).filter(String::isNotBlank).joinToString(" · ")
+                        }?.takeIf(String::isNotBlank) ?: artist?.title,
+                    )
                 }
-                val topArtist = async {
-                    databaseDao.mostPlayedArtists(
-                        fromTimeStamp = period.fromMillis - 1,
-                        toTimeStamp = period.toInclusiveMillis,
-                        limit = 1,
-                        excludeVideos = cache.hideVideos,
-                    ).first().firstOrNull()
-                }
-                val topSongs = songs.await()
-                val song = topSongs.firstOrNull()
-                val artist = topArtist.await()
-                val covers = listOfNotNull(
-                    song?.thumbnailUrl,
-                    artist?.thumbnailUrl,
-                    topSongs.getOrNull(1)?.thumbnailUrl,
-                ).filter { it.isNotBlank() }.distinct()
-                RecapArtwork(
-                    coverUrl = covers.firstOrNull(),
-                    secondaryCoverUrl = covers.getOrNull(1).takeIf { period.isWrapped },
-                    highlightText = song?.let {
-                        listOfNotNull(it.title, it.artistName).filter(String::isNotBlank).joinToString(" · ")
-                    }?.takeIf(String::isNotBlank) ?: artist?.title,
-                )
             }
 
             artworkCache.update { latest ->

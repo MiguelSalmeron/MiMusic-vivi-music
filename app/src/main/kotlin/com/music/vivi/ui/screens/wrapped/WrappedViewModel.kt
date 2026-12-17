@@ -26,6 +26,12 @@ import timber.log.Timber
 import java.time.LocalDateTime
 import javax.inject.Inject
 
+internal fun WrappedState.soundtrackFor(slide: RecapSlideType): String? {
+    val main = topSongs.firstOrNull()?.id?.takeIf { it.isNotBlank() }
+    val configured = trackMap[slide]?.takeIf { it.isNotBlank() }
+    return if (slide == RecapSlideType.MINUTES) main ?: configured else configured ?: main
+}
+
 @HiltViewModel
 class WrappedViewModel @Inject constructor(
     private val databaseDao: DatabaseDao,

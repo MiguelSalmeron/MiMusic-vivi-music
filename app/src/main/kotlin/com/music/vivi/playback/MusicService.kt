@@ -2321,6 +2321,10 @@ class MusicService :
             com.music.vivi.mimusic.MimusicPresence.markLocalPlay()
         }
         val item = player.currentMediaItem
+        val nowPlaying = playWhenReady && player.playbackState != Player.STATE_ENDED
+        if (!nowPlaying) {
+            com.music.vivi.mimusic.MimusicSync.notifyPlaybackPaused()
+        }
         if (item != null) {
             com.music.vivi.mimusic.MimusicPresence.push(
                 this,
@@ -2329,7 +2333,7 @@ class MusicService :
                 artist = item.mediaMetadata.artist?.toString().orEmpty(),
                 positionMs = player.currentPosition.coerceAtLeast(0),
                 durationMs = player.duration.takeIf { it > 0 },
-                isPlaying = playWhenReady && player.playbackState != Player.STATE_ENDED,
+                isPlaying = nowPlaying,
                 playlistKey = item.metadata?.playlistKey,
                 force = true,
             )
@@ -3471,6 +3475,25 @@ class MusicService :
 
     override fun onDestroy() {
         isRunning = false
+        // MIMUSIC: stop ticker, clear pause callback so MusicService is not leaked, and mark paused.
+        com.music.vivi.mimusic.MimusicSync.stopSessionTicker(clearProvider = true)
+        com.music.vivi.mimusic.MimusicPresence.setPauseHandler(null)
+        runCatching {
+            val item = player.currentMediaItem
+            if (item != null && (player.isPlaying || player.playWhenReady)) {
+                com.music.vivi.mimusic.MimusicPresence.push(
+                    this,
+                    videoId = item.mediaId,
+                    title = item.mediaMetadata.title?.toString().orEmpty(),
+                    artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                    positionMs = player.currentPosition.coerceAtLeast(0),
+                    durationMs = player.duration.takeIf { it > 0 },
+                    isPlaying = false,
+                    playlistKey = item.metadata?.playlistKey,
+                    force = true,
+                )
+            }
+        }
         lockScreenLaunchJob?.cancel()
         queueSaveJob?.cancel()
         stopWidgetUpdates()

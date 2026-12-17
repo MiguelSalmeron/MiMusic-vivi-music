@@ -131,6 +131,7 @@ internal fun StoryTopHeader(
     badgeBackground: Color = Color.White.copy(alpha = 0.14f),
     badgeTextColor: Color = Color.White.copy(alpha = 0.82f),
     showPeriodLabel: Boolean = true,
+    notice: String? = null,
 ) {
     val chromeAlpha by animateFloatAsState(
         targetValue = if (isHolding) 0f else 1f,
@@ -161,6 +162,15 @@ internal fun StoryTopHeader(
                     color = contentColor,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (notice != null) {
+                Text(
+                    text = notice,
+                    color = contentColor,
+                    style = MaterialTheme.typography.labelMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

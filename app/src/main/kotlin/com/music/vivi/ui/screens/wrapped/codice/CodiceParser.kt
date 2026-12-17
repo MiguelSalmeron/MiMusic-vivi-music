@@ -14,7 +14,10 @@ object CodiceParser {
         coerceInputValues = true
     }
 
-    fun parseLayout(raw: String): CodiceLayout = json.decodeFromString(raw)
+    fun parseLayout(raw: String): CodiceLayout {
+        val layout = json.decodeFromString<CodiceLayout>(raw)
+        return layout.copy(portrait = layout.portrait.withTextBounds())
+    }
 
     fun parseTokens(raw: String): CodiceTokens = json.decodeFromString(raw)
 

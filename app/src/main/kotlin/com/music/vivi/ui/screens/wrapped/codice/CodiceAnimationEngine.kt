@@ -78,6 +78,9 @@ object CodiceAnimationEngine {
             CodiceThemeResolver.isVisible(entry.onlyWhen, periodKey)
     }
 
+    fun pageTurnMs(entries: List<CodiceAnimationEntry>): Int =
+        entries.firstOrNull { it.effect == "page_turn" }?.durationMs?.toInt()?.coerceAtLeast(1) ?: 420
+
     fun maxDurationMs(
         entries: List<CodiceAnimationEntry>,
         periodKey: CodicePeriodKey,
