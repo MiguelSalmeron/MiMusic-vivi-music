@@ -139,6 +139,9 @@ val CipherManualUpdate1Key = longPreferencesKey("cipher_manual_update_1")
 val CipherManualUpdate2Key = longPreferencesKey("cipher_manual_update_2")
 val CipherManualUpdate3Key = longPreferencesKey("cipher_manual_update_3")
 
+val MimusicPresenceBannerKey = booleanPreferencesKey("mimusic_presence_banner")
+const val DEFAULT_MIMUSIC_PRESENCE_BANNER = true
+
 // MIMUSIC cloud recaps
 val CloudRecapsKey = booleanPreferencesKey("mimusic_cloud_recaps")
 val MimusicBackfillLastEventIdKey = longPreferencesKey("mimusic_backfill_last_event_id")

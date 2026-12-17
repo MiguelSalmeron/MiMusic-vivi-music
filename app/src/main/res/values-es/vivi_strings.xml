@@ -850,6 +850,13 @@
     <string name="stats_profile_best_day_value">%1$s · %2$d min</string>
     <string name="stats_profile_footprint_label">Huella</string>
     <string name="stats_profile_footprint_value">%1$d canciones · %2$d artistas</string>
+    <string name="mimusic_presence_banner">Mostrar banner de reproducción</string>
+    <string name="mimusic_presence_banner_desc">Muestra en Inicio lo que escuchas en otro dispositivo.</string>
+    <string name="mimusic_presence_live">Estás escuchando en tu %1$s</string>
+    <string name="mimusic_presence_paused">Estabas escuchando en tu %1$s</string>
+    <string name="mimusic_presence_laptop">laptop</string>
+    <string name="mimusic_presence_phone">cel</string>
+    <string name="mimusic_presence_listen">Escuchar aquí</string>
     <string name="mimusic_cloud_recaps">Resúmenes en la nube</string>
     <string name="mimusic_cloud_recaps_desc">Usa listen_events de Supabase para los resúmenes cuando estén disponibles</string>
     <string name="mimusic_backfill_history">Subir historial antiguo</string>

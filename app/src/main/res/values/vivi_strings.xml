@@ -428,10 +428,13 @@
     <string name="mimusic_sync_flush_started">Sync started</string>
     <string name="mimusic_sync_resume">Seguir %1$s desde %2$s?</string>
     <string name="mimusic_sync_resume_action">Play</string>
-    <string name="mimusic_presence_live">Estás escuchando %1$s en el cel</string>
-    <string name="mimusic_presence_paused">Estabas escuchando %1$s en el cel</string>
-    <string name="mimusic_presence_listen">Escuchar aquí</string>
-    <string name="mimusic_presence_continue">Seguir aquí</string>
+    <string name="mimusic_presence_banner">Show playback banner</string>
+    <string name="mimusic_presence_banner_desc">Show what’s playing on another device on the Home screen.</string>
+    <string name="mimusic_presence_live">You’re listening on your %1$s</string>
+    <string name="mimusic_presence_paused">You were listening on your %1$s</string>
+    <string name="mimusic_presence_laptop">laptop</string>
+    <string name="mimusic_presence_phone">phone</string>
+    <string name="mimusic_presence_listen">Listen here</string>
 
     <!-- Last.fm -->
     <string name="lastfm_integration">Last.fm Integration</string>

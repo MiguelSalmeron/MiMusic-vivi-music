@@ -48,10 +48,13 @@ import androidx.navigation.NavController
 import com.music.vivi.LocalPlayerAwareWindowInsets
 import com.music.vivi.R
 import com.music.vivi.constants.CloudRecapsKey
+import com.music.vivi.constants.DEFAULT_MIMUSIC_PRESENCE_BANNER
+import com.music.vivi.constants.MimusicPresenceBannerKey
 import com.music.vivi.mimusic.MimusicCloud
 import com.music.vivi.mimusic.MimusicListenBackfill
 import com.music.vivi.mimusic.MimusicSync
 import com.music.vivi.ui.component.IconButton
+import com.music.vivi.ui.component.SwitchPreference
 import com.music.vivi.ui.utils.backToMain
 import com.music.vivi.utils.rememberPreference
 import kotlinx.coroutines.launch
@@ -78,6 +81,8 @@ fun MimusicSyncSettings(
     var userLabel by remember {
         mutableStateOf(cloud.tokens()?.userId.orEmpty())
     }
+    val (showPresence, onShowPresenceChange) =
+        rememberPreference(MimusicPresenceBannerKey, DEFAULT_MIMUSIC_PRESENCE_BANNER)
     val (cloudRecaps, onCloudRecapsChange) = rememberPreference(CloudRecapsKey, false)
     val backfill by MimusicListenBackfill.progress.collectAsState()
 
@@ -106,6 +111,13 @@ fun MimusicSyncSettings(
                 stringResource(R.string.mimusic_sync_signed_out)
             },
             style = MaterialTheme.typography.titleSmall,
+        )
+
+        SwitchPreference(
+            title = { Text(stringResource(R.string.mimusic_presence_banner)) },
+            description = stringResource(R.string.mimusic_presence_banner_desc),
+            checked = showPresence,
+            onCheckedChange = onShowPresenceChange,
         )
 
         OutlinedTextField(

@@ -42,13 +42,13 @@ fun BoxScope.HideOnScrollFAB(
     @DrawableRes icon: Int,
     onClick: () -> Unit,
     onRecognitionClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
         visible = visible && lazyListState.isScrollingUp(),
         enter = slideInVertically { it },
         exit = slideOutVertically { it },
-        modifier =
-        Modifier
+        modifier = modifier
             .align(Alignment.BottomEnd)
             .windowInsetsPadding(
                 LocalPlayerAwareWindowInsets.current

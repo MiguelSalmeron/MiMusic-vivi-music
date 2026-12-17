@@ -6,6 +6,7 @@
 package com.music.vivi.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.util.lerp
 import androidx.compose.animation.AnimatedVisibility
@@ -60,9 +61,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.material3.Text
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -109,6 +107,8 @@ import com.music.innertube.models.YTItem
 import com.music.innertube.utils.completed
 import com.music.innertube.utils.parseCookieString
 import com.music.innertube.YouTube
+import com.music.vivi.constants.DEFAULT_MIMUSIC_PRESENCE_BANNER
+import com.music.vivi.constants.MimusicPresenceBannerKey
 import com.music.vivi.constants.GridItemSize
 import com.music.vivi.constants.GridItemsSizeKey
 import com.music.vivi.constants.GridThumbnailHeight
@@ -129,6 +129,7 @@ import com.music.vivi.extensions.toMediaItem
 import com.music.vivi.LocalDatabase
 import com.music.vivi.LocalPlayerAwareWindowInsets
 import com.music.vivi.LocalPlayerConnection
+import com.music.vivi.mimusic.MimusicPresence
 import com.music.vivi.mimusic.MimusicSync
 import com.music.vivi.models.MediaMetadata
 import com.music.vivi.models.toMediaMetadata
@@ -146,6 +147,8 @@ import com.music.vivi.ui.component.HideOnScrollFAB
 import com.music.vivi.ui.component.LocalBottomSheetPageState
 import com.music.vivi.ui.component.LocalMenuState
 import com.music.vivi.ui.component.NavigationTitle
+import com.music.vivi.ui.component.PresenceBanner
+import com.music.vivi.ui.component.PresenceBannerSpace
 import com.music.vivi.ui.component.RandomizeGridItem
 import com.music.vivi.ui.component.shimmer.GridItemPlaceHolder
 import com.music.vivi.ui.component.shimmer.ShimmerHost
@@ -561,7 +564,6 @@ fun DailyDiscoverCard(
 @Composable
 fun HomeScreen(
     navController: NavController,
-    snackbarHostState: SnackbarHostState,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -631,58 +633,16 @@ fun HomeScreen(
         }
     }
 
-    // MIMUSIC presence card (other device). Spec: mimusic-presencia-en-vivo.
-    val presenceCard by com.music.vivi.mimusic.MimusicPresence.cardFlow.collectAsStateWithLifecycle()
-    var presencePromptKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val showPresence by rememberPreference(MimusicPresenceBannerKey, DEFAULT_MIMUSIC_PRESENCE_BANNER)
+    val presenceCard = if (showPresence) MimusicPresence.cardFlow.collectAsStateWithLifecycle().value else null
+    val bannerSpace by animateDpAsState(
+        targetValue = if (presenceCard == null) 0.dp else PresenceBannerSpace,
+        label = "presenceSpace",
+    )
+
     LaunchedEffect(Unit) {
         delay(1_500)
         MimusicSync.pullResume(context)
-    }
-    LaunchedEffect(presenceCard?.deviceId, presenceCard?.videoId, presenceCard?.clientUpdatedAt) {
-        val p = presenceCard ?: return@LaunchedEffect
-        val key = "${p.deviceId}|${p.videoId}|${p.clientUpdatedAt}"
-        if (key == presencePromptKey) return@LaunchedEffect
-        presencePromptKey = key
-        val live = com.music.vivi.mimusic.MimusicPresence.isLive(p)
-        val title = p.title?.ifBlank { "—" } ?: "—"
-        val message = if (live) {
-            context.getString(R.string.mimusic_presence_live, title)
-        } else {
-            context.getString(R.string.mimusic_presence_paused, title)
-        }
-        val action = if (live) {
-            context.getString(R.string.mimusic_presence_listen)
-        } else {
-            context.getString(R.string.mimusic_presence_continue)
-        }
-        val result = snackbarHostState.showSnackbar(
-            message = message,
-            actionLabel = action,
-            duration = SnackbarDuration.Indefinite,
-            withDismissAction = true,
-        )
-        when (result) {
-            SnackbarResult.ActionPerformed -> {
-                com.music.vivi.mimusic.MimusicPresence.listenHere(context) { videoId, t, artist, posMs, durMs ->
-                    val meta = MediaMetadata(
-                        id = videoId,
-                        title = t,
-                        artists = listOf(
-                            MediaMetadata.Artist(id = null, name = artist.ifBlank { "—" }),
-                        ),
-                        duration = (((durMs ?: 0L) / 1000L).coerceAtLeast(0L)).toInt(),
-                    )
-                    playerConnection.playQueue(YouTubeQueue(WatchEndpoint(videoId = videoId), meta))
-                    if (posMs > 0) {
-                        scope.launch {
-                            delay(1_500)
-                            playerConnection.seekTo(posMs)
-                        }
-                    }
-                }
-            }
-            SnackbarResult.Dismissed -> com.music.vivi.mimusic.MimusicPresence.dismiss()
-        }
     }
 
     LaunchedEffect(scrollToTop?.value) {
@@ -2065,11 +2025,12 @@ fun HomeScreen(
                 }
 
                 item(key = "bottom_spacer") {
-                    Spacer(modifier = Modifier.height(30.dp))
+                    Spacer(modifier = Modifier.height(30.dp + bannerSpace))
                 }
             }
 
             HideOnScrollFAB(
+                modifier = Modifier.padding(bottom = bannerSpace),
                 visible = allLocalItems.isNotEmpty() || allYtItems.isNotEmpty(),
                 lazyListState = lazylistState,
                 icon = R.drawable.shuffle,
@@ -2111,6 +2072,31 @@ fun HomeScreen(
                 onRecognitionClick = {
                     navController.navigate("recognition")
                 }
+            )
+
+            PresenceBanner(
+                card = presenceCard,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                onDismiss = MimusicPresence::dismiss,
+                onListen = {
+                    MimusicPresence.listenHere(context) { videoId, t, artist, posMs, durMs ->
+                        val meta = MediaMetadata(
+                            id = videoId,
+                            title = t,
+                            artists = listOf(
+                                MediaMetadata.Artist(id = null, name = artist.ifBlank { "—" }),
+                            ),
+                            duration = (((durMs ?: 0L) / 1000L).coerceAtLeast(0L)).toInt(),
+                        )
+                        playerConnection.playQueue(YouTubeQueue(WatchEndpoint(videoId = videoId), meta))
+                        if (posMs > 0) {
+                            scope.launch {
+                                delay(1_500)
+                                playerConnection.seekTo(posMs)
+                            }
+                        }
+                    }
+                },
             )
         }
     }
