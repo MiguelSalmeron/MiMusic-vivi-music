@@ -30,3 +30,8 @@ internal fun lockScreenArtworkTargetValue(
     requested: Boolean,
     allCorePermissionsGranted: Boolean,
 ): Boolean = requested && allCorePermissionsGranted
+
+internal fun lockScreenLaunchThrottleAllows(nowElapsedMs: Long, lastLaunchMs: Long): Boolean =
+    lastLaunchMs == 0L || nowElapsedMs - lastLaunchMs >= LOCK_SCREEN_LAUNCH_THROTTLE_MS
+
+internal const val LOCK_SCREEN_LAUNCH_THROTTLE_MS = 300L

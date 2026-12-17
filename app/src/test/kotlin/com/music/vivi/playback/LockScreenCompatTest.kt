@@ -56,6 +56,14 @@ class LockScreenCompatTest {
     }
 
     @Test
+    fun launchThrottleAllowsFirstLaunchAndBlocksRapidRetries() {
+        assertTrue(lockScreenLaunchThrottleAllows(nowElapsedMs = 10_000L, lastLaunchMs = 0L))
+        assertFalse(lockScreenLaunchThrottleAllows(nowElapsedMs = 10_100L, lastLaunchMs = 10_000L))
+        assertFalse(lockScreenLaunchThrottleAllows(nowElapsedMs = 10_299L, lastLaunchMs = 10_000L))
+        assertTrue(lockScreenLaunchThrottleAllows(nowElapsedMs = 10_300L, lastLaunchMs = 10_000L))
+    }
+
+    @Test
     fun miuiLockStateCombinesOpsFailClosed() {
         assertEquals(
             MiuiLockOpState.GRANTED,

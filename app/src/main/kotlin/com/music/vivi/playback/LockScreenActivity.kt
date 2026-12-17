@@ -106,6 +106,8 @@ import timber.log.Timber
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class LockScreenActivity : ComponentActivity() {
     private var bound = false
@@ -268,6 +270,7 @@ class LockScreenActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        isVisible = false
         runCatching { unregisterReceiver(systemReceiver) }
         super.onDestroy()
     }
@@ -368,13 +371,18 @@ class LockScreenActivity : ComponentActivity() {
         private const val EXTRA_FORCE = "force"
         private const val LOCK_STATE_POLL_MS = 400L
 
-        @Volatile
-        var isVisible: Boolean = false
+        private val visible = AtomicBoolean(false)
+
+        var isVisible: Boolean
+            get() = visible.get()
+            set(value) {
+                visible.set(value)
+            }
 
         @Volatile
         var dismissedForCurrentLockCycle: Boolean = false
 
-        private var lastLaunchElapsed = 0L
+        private val lastLaunchElapsed = AtomicLong(0L)
 
         var trackTitle by mutableStateOf("")
         var artist by mutableStateOf("")
@@ -416,8 +424,9 @@ class LockScreenActivity : ComponentActivity() {
             }
 
             val now = SystemClock.elapsedRealtime()
-            if (now - lastLaunchElapsed < 300L) return
-            lastLaunchElapsed = now
+            val last = lastLaunchElapsed.get()
+            if (!lockScreenLaunchThrottleAllows(now, last)) return
+            if (!lastLaunchElapsed.compareAndSet(last, now)) return
 
             val launch = Intent(context, LockScreenActivity::class.java).apply {
                 addFlags(
