@@ -432,10 +432,15 @@ private fun isXiaomiDevice(): Boolean =
 
 fun overlayPermissionGranted(context: Context): Boolean = Settings.canDrawOverlays(context)
 
-fun miuiLockPermissionsGranted(context: Context): Boolean {
-    if (!isXiaomiDevice()) return true
-    return miuiOpAllowedStrictly(context, 10020) && miuiOpAllowedStrictly(context, 10021)
+fun miuiLockPermissionState(context: Context): MiuiLockOpState {
+    if (!isXiaomiDevice()) return MiuiLockOpState.GRANTED
+    return combineMiuiLockOpStates(
+        listOf(resolveMiuiOpState(context, 10020), resolveMiuiOpState(context, 10021)),
+    )
 }
+
+fun miuiLockPermissionsGranted(context: Context): Boolean =
+    miuiLockPermissionState(context) == MiuiLockOpState.GRANTED
 
 fun batteryOptimizationIgnored(context: Context): Boolean =
     context.getSystemService(PowerManager::class.java)
@@ -444,20 +449,22 @@ fun batteryOptimizationIgnored(context: Context): Boolean =
 fun lockScreenAllCorePermissionsGranted(context: Context): Boolean =
     overlayPermissionGranted(context) && miuiLockPermissionsGranted(context)
 
-private fun miuiOpAllowedStrictly(context: Context, op: Int): Boolean {
-    return try {
-        val appOps = context.getSystemService(AppOpsManager::class.java) ?: return true
+private fun resolveMiuiOpState(context: Context, op: Int): MiuiLockOpState {
+    val result = runCatching {
+        val appOps = context.getSystemService(AppOpsManager::class.java)
+            ?: return@runCatching null
         val method = AppOpsManager::class.java.getMethod(
             "checkOpNoThrow",
             Int::class.javaPrimitiveType,
             Int::class.javaPrimitiveType,
             String::class.java,
         )
-        val mode = method.invoke(appOps, op, Process.myUid(), context.packageName) as Int
-        mode == AppOpsManager.MODE_ALLOWED
-    } catch (_: Exception) {
-        true
+        method.invoke(appOps, op, Process.myUid(), context.packageName) as? Int
     }
+    if (result.isFailure) {
+        Timber.tag("LockScreen").w(result.exceptionOrNull(), "Could not check MIUI op %d", op)
+    }
+    return miuiOpStateFromResult(result)
 }
 
 fun openOverlayPermissionSettings(context: Context) {
