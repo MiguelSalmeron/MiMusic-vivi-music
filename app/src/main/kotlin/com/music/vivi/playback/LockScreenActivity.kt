@@ -87,6 +87,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -555,6 +562,8 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
     val durationMs = LockScreenActivity.durationMs
     val deviceUnlocked = LockScreenActivity.deviceUnlocked
     val pendingNotifications by LockScreenNotificationService.pendingCount.collectAsState()
+    val unlockActionLabel = stringResource(R.string.lock_screen_unlock)
+    val dismissActionLabel = stringResource(R.string.lock_screen_dismiss)
 
     // Shared CPU-blurred dithered ambient backdrop (<3ms on Dispatchers.Default, zero RenderEffect)
     val blurredBackdrop = rememberAmbientBlurredBitmap(
@@ -580,6 +589,18 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction(unlockActionLabel) {
+                        host.requestUnlock()
+                        true
+                    },
+                    CustomAccessibilityAction(dismissActionLabel) {
+                        host.dismissToSystemLockScreen()
+                        true
+                    },
+                )
+            }
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onVerticalDrag = { _, amount ->
@@ -655,7 +676,9 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
             ) { unlocked ->
                 Icon(
                     painter = painterResource(if (unlocked) R.drawable.lock_open else R.drawable.lock),
-                    contentDescription = null,
+                    contentDescription = stringResource(
+                        if (unlocked) R.string.lock_screen_device_unlocked else R.string.lock_screen_device_locked
+                    ),
                     tint = Color.White.copy(alpha = if (unlocked) 0.92f else 0.78f),
                     modifier = Modifier.size(16.dp),
                 )
@@ -711,6 +734,7 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
+                        onClickLabel = dismissActionLabel,
                         onClick = { host.dismissToSystemLockScreen() },
                     ),
             ) {
@@ -720,7 +744,7 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                             .data(artwork)
                             .size(800, 800)
                             .build(),
-                        contentDescription = null,
+                        contentDescription = stringResource(R.string.album_art),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -773,7 +797,9 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                             painter = painterResource(
                                 if (liked) R.drawable.favorite else R.drawable.favorite_border,
                             ),
-                            contentDescription = null,
+                            contentDescription = stringResource(
+                                if (liked) R.string.liked else R.string.like
+                            ),
                             tint = if (liked) Color(0xFFFF375F) else Color.White.copy(alpha = 0.85f),
                             modifier = Modifier.size(20.dp),
                         )
@@ -798,7 +824,7 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                     IconButton(onClick = host::previous, modifier = Modifier.size(56.dp)) {
                         Icon(
                             painter = painterResource(R.drawable.apple_skip_previous),
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.previous),
                             tint = Color.White,
                             modifier = Modifier.size(32.dp),
                         )
@@ -816,7 +842,7 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                     IconButton(onClick = host::next, modifier = Modifier.size(56.dp)) {
                         Icon(
                             painter = painterResource(R.drawable.apple_skip_next),
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.next),
                             tint = Color.White,
                             modifier = Modifier.size(32.dp),
                         )
@@ -853,6 +879,7 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
+                                onClickLabel = dismissActionLabel,
                                 onClick = { host.dismissToSystemLockScreen() },
                             )
                             .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -887,6 +914,7 @@ private fun IosScrubbableProgress(
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    val progressLabel = stringResource(R.string.lock_screen_progress)
 
     val liveFraction = if (durationMs > 0L) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -912,6 +940,22 @@ private fun IosScrubbableProgress(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(22.dp)
+                .semantics {
+                    contentDescription = progressLabel
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        current = displayedFraction,
+                        range = 0f..1f,
+                    )
+                    setProgress { targetValue ->
+                        if (durationMs > 0L) {
+                            val fraction = targetValue.coerceIn(0f, 1f)
+                            onSeek((fraction * durationMs).toLong())
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
                 .onSizeChanged { size ->
                     if (size.width > 0) trackWidthPx = size.width.toFloat()
                 }

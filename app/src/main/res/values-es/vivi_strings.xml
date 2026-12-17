@@ -392,6 +392,11 @@
     <string name="lock_screen_artwork">Reproductor iOS en pantalla de bloqueo</string>
     <string name="lock_screen_artwork_desc">Muestra la carátula y controles estilo iOS en tu pantalla de bloqueo mientras hay música activa.</string>
     <string name="lock_screen_requires_permission">Requiere permiso para funcionar</string>
+    <string name="lock_screen_device_locked">Dispositivo bloqueado</string>
+    <string name="lock_screen_device_unlocked">Dispositivo desbloqueado</string>
+    <string name="lock_screen_unlock">Desbloquear</string>
+    <string name="lock_screen_dismiss">Cerrar carátula de bloqueo</string>
+    <string name="lock_screen_progress">Posición de reproducción</string>
     <string name="lock_screen_overlay_permission">Mostrar sobre otras apps</string>
     <string name="lock_screen_overlay_permission_desc">Necesario en Android 13 para abrir la carátula aunque bloquees desde cualquier otra app.</string>
     <string name="lock_screen_miui_permission">Permisos de bloqueo en Xiaomi</string>

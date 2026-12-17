@@ -333,6 +333,11 @@
     <string name="lock_screen_artwork">iOS lock screen player</string>
     <string name="lock_screen_artwork_desc">Show the iOS-style album artwork and controls on your lock screen while music is active.</string>
     <string name="lock_screen_requires_permission">Requires permission to work</string>
+    <string name="lock_screen_device_locked">Device locked</string>
+    <string name="lock_screen_device_unlocked">Device unlocked</string>
+    <string name="lock_screen_unlock">Unlock</string>
+    <string name="lock_screen_dismiss">Dismiss lock screen artwork</string>
+    <string name="lock_screen_progress">Playback position</string>
     <string name="lock_screen_overlay_permission">Display over other apps</string>
     <string name="lock_screen_overlay_permission_desc">Required on Android 13 so the lock screen opens reliably when locking from any app.</string>
     <string name="lock_screen_miui_permission">Allow Xiaomi lock screen permissions</string>
