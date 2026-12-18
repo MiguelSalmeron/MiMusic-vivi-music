@@ -30,10 +30,7 @@ class ListeningStatsRepository(context: Context, private val provider: () -> Mim
     }
 
     suspend fun pendingLegacy(uid: String) = withContext(Dispatchers.IO) {
-        MimusicListenBackfill.database(app).openHelper.readableDatabase.query(
-            "SELECT 1 FROM event WHERE is_legacy=1 AND playTime>0 AND synced_user_id IS NULL AND sync_rejected_reason IS NULL AND (owner_user_id IS NULL OR owner_user_id=?) LIMIT 1",
-            arrayOf(uid),
-        ).use { it.moveToFirst() }
+        MimusicListenBackfill.database(app).hasAuthorizedBackfill(uid)
     }
 
     suspend fun snapshot(period: RecapPeriod, exclude: Boolean, device: String?, cachedOnly: Boolean = false): StatsSnapshot? =

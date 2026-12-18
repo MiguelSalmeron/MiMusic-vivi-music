@@ -94,8 +94,16 @@ internal class MimusicOutboxMigration(private val original: File, private val ro
     fun readDrafts(uid: String): List<MimusicCloud.ListenEventDraft> =
         pending(uid).takeIf(File::exists)?.let { json.decodeFromString<List<MimusicCloud.ListenEventDraft>>(it.readText()) } ?: emptyList()
 
-    suspend fun drain(uid: String, send: suspend (List<MimusicCloud.ListenUpload>) -> MimusicCloud.IngestReceipt) = drainMutex.withLock {
-        var remaining = readDrafts(uid)
+    suspend fun drain(uid: String, local: (String) -> Boolean = { false }, send: suspend (List<MimusicCloud.ListenUpload>) -> MimusicCloud.IngestReceipt) = drainMutex.withLock {
+        val (excluded, eligible) = readDrafts(uid).partition {
+            !Regex("[A-Za-z0-9_-]{11}").matches(it.videoId) || local(it.videoId)
+        }
+        var remaining = eligible
+        if (excluded.isNotEmpty()) {
+            write(root.resolve("archive-${key(uid)}-${UUID.randomUUID()}.json"), json.encodeToString(excluded))
+            if (remaining.isEmpty()) check(pending(uid).delete())
+            else write(pending(uid), json.encodeToString(remaining))
+        }
         while (remaining.isNotEmpty()) {
             val batch = remaining.take(500).map { MimusicCloud.ListenUpload(it, true) }
             val result = send(batch)

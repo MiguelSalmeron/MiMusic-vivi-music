@@ -77,7 +77,7 @@ class MimusicListenSyncWorker(context: Context, params: WorkerParameters) : Coro
                 var retry = false
                 try {
                     cloud.prepareLegacy()
-                    cloud.legacy.drain(uid) { cloud.ingestListenEventsV2(uid, it) }
+                    cloud.legacy.drain(uid, db::isLocalListenSong) { cloud.ingestListenEventsV2(uid, it) }
                     cloud.flush()
                 } catch (e: CancellationException) {
                     throw e

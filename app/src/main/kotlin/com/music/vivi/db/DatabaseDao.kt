@@ -70,6 +70,13 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.Locale
 
+internal const val PUBLIC_SONG = "isLocal = 0 AND length(id) = 11 AND id NOT GLOB '*[^A-Za-z0-9_-]*'"
+internal const val CLOUD_LISTEN = "playTime > 0 AND EXISTS (SELECT 1 FROM song WHERE song.id = event.songId AND $PUBLIC_SONG)"
+internal const val AUTHORIZED_BACKFILL = """
+    SELECT EXISTS(SELECT 1 FROM event WHERE owner_user_id = :uid AND is_legacy = 1
+        AND synced_user_id IS NULL AND sync_rejected_reason IS NULL AND $CLOUD_LISTEN)
+"""
+
 @Dao
 interface DatabaseDao {
     @Transaction
@@ -1206,6 +1213,15 @@ interface DatabaseDao {
     @Query("SELECT * FROM event ORDER BY rowId DESC LIMIT 1")
     fun lastEvent(): Flow<EventWithSong?>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM song WHERE id = :songId AND isLocal = 1)")
+    fun isLocalListenSong(songId: String): Boolean
+
+    @Query(AUTHORIZED_BACKFILL)
+    fun hasAuthorizedBackfill(uid: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM song WHERE id = :songId AND $PUBLIC_SONG)")
+    fun cloudSong(songId: String): Boolean
+
     @Query("""
         SELECT count(*) AS total, coalesce(sum(playTime),0) AS minutesMs,
         count(CASE WHEN playTime >= 30000 THEN 1 END) AS eligible,
@@ -1216,35 +1232,35 @@ interface DatabaseDao {
         count(CASE WHEN owner_user_id = :uid AND synced_user_id = :uid THEN 1 END) AS confirmed,
         count(CASE WHEN owner_user_id = :uid AND sync_rejected_reason IS NOT NULL THEN 1 END) AS rejected,
         count(CASE WHEN owner_user_id IS NULL AND synced_user_id IS NULL AND sync_rejected_reason IS NULL THEN 1 END) AS unowned,
-        count(CASE WHEN synced_user_id IS NULL THEN 1 END) AS atRisk,
-        coalesce(sum(CASE WHEN synced_user_id IS NULL THEN playTime END),0) AS riskMs
-        FROM event WHERE playTime > 0
+        (SELECT count(*) FROM event WHERE playTime > 0 AND synced_user_id IS NULL) AS atRisk,
+        (SELECT coalesce(sum(playTime),0) FROM event WHERE playTime > 0 AND synced_user_id IS NULL) AS riskMs
+        FROM event WHERE $CLOUD_LISTEN
     """)
     fun listenInventory(uid: String?): Flow<com.music.vivi.mimusic.ListenInventory>
 
     @Query("""
         SELECT * FROM event WHERE owner_user_id = :userId AND synced_user_id IS NULL
-        AND sync_rejected_reason IS NULL AND playTime > 0
+        AND sync_rejected_reason IS NULL AND $CLOUD_LISTEN
         ORDER BY is_legacy, id LIMIT :limit
     """)
     fun pendingListenEvents(userId: String, limit: Int): List<Event>
 
     @Query("""
         SELECT * FROM event WHERE owner_user_id IS NULL AND synced_user_id IS NULL
-        AND sync_rejected_reason IS NULL AND playTime > 0 AND is_legacy = 1 ORDER BY id LIMIT 1
+        AND sync_rejected_reason IS NULL AND $CLOUD_LISTEN AND is_legacy = 1 ORDER BY id LIMIT 1
     """)
     fun smokeCandidate(): Event?
 
     @Query("""
         UPDATE event SET owner_user_id=:uid WHERE owner_user_id IS NULL AND synced_user_id IS NULL
-        AND sync_rejected_reason IS NULL AND playTime > 0 AND (:uuid IS NULL OR event_uuid=:uuid)
+        AND sync_rejected_reason IS NULL AND $CLOUD_LISTEN AND (:uuid IS NULL OR event_uuid=:uuid)
     """)
     fun claimListens(uid: String, uuid: String?): Int
 
     @Query("""
         UPDATE event SET synced_user_id=CASE WHEN :reason IS NULL THEN :uid ELSE NULL END,
         sync_rejected_reason=:reason WHERE owner_user_id=:uid AND event_uuid=:uuid
-        AND synced_user_id IS NULL AND sync_rejected_reason IS NULL AND playTime > 0
+        AND synced_user_id IS NULL AND sync_rejected_reason IS NULL AND $CLOUD_LISTEN
     """)
     fun recordReceipt(uid: String, uuid: String, reason: String?): Int
 
@@ -1257,7 +1273,11 @@ interface DatabaseDao {
     fun listenMetadata(songId: String, playlist: String?): com.music.vivi.mimusic.ListenMetadata?
 
     @Insert
-    fun insertListen(event: Event)
+    fun insertListenRow(event: Event)
+
+    fun insertListen(event: Event) {
+        insertListenRow(if (cloudSong(event.songId)) event else event.copy(ownerUserId = null, originDeviceId = null))
+    }
 
     @Query("SELECT COUNT(*) FROM event")
     fun eventCount(): Flow<Int>
