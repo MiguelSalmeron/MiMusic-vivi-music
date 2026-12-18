@@ -4,6 +4,8 @@ import android.app.AppOpsManager
 import android.os.Build
 import com.music.vivi.widget.MusicWidgetReceiver
 import com.music.vivi.widget.TurntableWidgetReceiver
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 internal fun canUseShowWhenLockedApi(sdkInt: Int): Boolean =
     sdkInt >= Build.VERSION_CODES.O_MR1
@@ -76,3 +78,23 @@ internal fun lockScreenLayoutMetrics(
         scrollable = safeHeight < 600f || safeWidth > safeHeight || scale > 1.3f,
     )
 }
+
+internal fun lockScreenClockPattern(is24Hour: Boolean): String =
+    if (is24Hour) "H:mm" else "h:mm"
+
+internal fun formatLockScreenClock(now: LocalDateTime, is24Hour: Boolean): String =
+    now.format(DateTimeFormatter.ofPattern(lockScreenClockPattern(is24Hour)))
+
+internal const val LOCK_SCREEN_COVER_PLAYING_SCALE = 1f
+internal const val LOCK_SCREEN_COVER_PAUSED_SCALE = 0.86f
+
+internal fun lockScreenCoverScale(playing: Boolean): Float =
+    if (playing) LOCK_SCREEN_COVER_PLAYING_SCALE else LOCK_SCREEN_COVER_PAUSED_SCALE
+
+internal fun lockScreenAnimationsEnabled(animatorDurationScale: Float): Boolean =
+    animatorDurationScale > 0f
+
+internal const val LOCK_SCREEN_CROSSFADE_MS = 350
+
+internal fun lockScreenCrossfadeDurationMs(animationsEnabled: Boolean): Int =
+    if (animationsEnabled) LOCK_SCREEN_CROSSFADE_MS else 0

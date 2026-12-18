@@ -3,6 +3,7 @@ package com.music.vivi.playback
 import android.app.AppOpsManager
 import com.music.vivi.widget.MusicWidgetReceiver
 import com.music.vivi.widget.TurntableWidgetReceiver
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -124,6 +125,42 @@ class LockScreenCompatTest {
         val afterRestart = isAllowedMusicServiceAction(MusicWidgetReceiver.ACTION_PLAY_PAUSE)
         assertTrue(beforeRestart)
         assertTrue(afterRestart)
+    }
+
+    private fun appMainDir(): File {
+        val direct = File("src/main")
+        if (direct.isDirectory) return direct
+        val fromRoot = File("app/src/main")
+        check(fromRoot.isDirectory) { "Could not locate app/src/main from ${File(".").absolutePath}" }
+        return fromRoot
+    }
+
+    @Test
+    fun internalLockScreenReceiversUseNonExportedCompatRegistration() {
+        val activity = File(
+            appMainDir(),
+            "kotlin/com/music/vivi/playback/LockScreenActivity.kt",
+        ).readText(Charsets.UTF_8)
+        val service = File(
+            appMainDir(),
+            "kotlin/com/music/vivi/playback/MusicService.kt",
+        ).readText(Charsets.UTF_8)
+        val rawRegister = Regex("^\\s*registerReceiver\\(", RegexOption.MULTILINE)
+        for ((name, source) in listOf("LockScreenActivity" to activity, "MusicService" to service)) {
+            assertFalse("$name must not call registerReceiver directly", rawRegister.containsMatchIn(source))
+            assertTrue(
+                "$name must register internal receivers as not exported",
+                source.contains("ContextCompat.RECEIVER_NOT_EXPORTED"),
+            )
+        }
+        assertEquals(
+            2,
+            Regex("ContextCompat\\.registerReceiver\\(").findAll(activity).count(),
+        )
+        assertEquals(
+            2,
+            Regex("ContextCompat\\.registerReceiver\\(").findAll(service).count(),
+        )
     }
 
     @Test

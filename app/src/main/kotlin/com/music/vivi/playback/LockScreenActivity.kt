@@ -24,6 +24,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.format.DateFormat
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -38,7 +39,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -81,12 +81,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -103,14 +100,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
 import com.music.vivi.R
 import com.music.vivi.constants.LockScreenArtworkKey
 import com.music.vivi.extensions.currentMetadata
 import com.music.vivi.extensions.togglePlayPause
-import com.music.vivi.ui.utils.rememberAmbientBlurredBitmap
 import com.music.vivi.utils.ViviPrefCache
 import timber.log.Timber
 import java.time.LocalDateTime
@@ -124,6 +119,8 @@ class LockScreenActivity : ComponentActivity() {
     private var musicService: MusicService? = null
     private var player: Player? = null
     private var forceShow = false
+    private var visibleSinceElapsedMs = 0L
+    private var finishingForDismiss = false
     private val handler = Handler(Looper.getMainLooper())
 
     private val progressTicker = object : Runnable {
@@ -140,17 +137,8 @@ class LockScreenActivity : ComponentActivity() {
 
     private val lockStateTicker = object : Runnable {
         override fun run() {
-            val interactive = getSystemService(PowerManager::class.java)?.isInteractive == true
-            val keyguard = getSystemService(KeyguardManager::class.java)
-            if (!forceShow && interactive && keyguard?.isKeyguardLocked == false) {
-                finishWithoutTransition()
-                return
-            }
-            val unlocked = keyguard?.isDeviceLocked == false
-            deviceUnlocked = unlocked
-            if (!unlocked && interactive) {
-                handler.postDelayed(this, LOCK_STATE_POLL_MS)
-            }
+            if (handleSelfHeal()) return
+            handler.postDelayed(this, LOCK_STATE_POLL_MS)
         }
     }
 
@@ -185,12 +173,31 @@ class LockScreenActivity : ComponentActivity() {
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_USER_PRESENT -> if (!forceShow) finishWithoutTransition()
+                Intent.ACTION_USER_PRESENT -> {
+                    finishingForDismiss = false
+                    resetLockCycleState()
+                    finishWithoutTransition()
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    finishingForDismiss = false
+                    resetLockCycleState()
+                    finishWithoutTransition()
+                }
                 Intent.ACTION_TIME_TICK,
                 Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED,
                 -> publishClock()
             }
+        }
+    }
+
+    private val resetReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_LOCK_SCREEN_RESET) return
+            Timber.tag(TAG).d("Lock screen artwork closing: manual reset")
+            finishingForDismiss = false
+            resetLockCycleState()
+            finishWithoutTransition()
         }
     }
 
@@ -201,7 +208,9 @@ class LockScreenActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         forceShow = intent.getBooleanExtra(EXTRA_FORCE, false)
+        LockScreenGuard.confirmLaunch(this)
         publishClock()
+        publishAnimationsEnabled()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
         } else {
@@ -213,16 +222,24 @@ class LockScreenActivity : ComponentActivity() {
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(systemReceiver, filter, RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(systemReceiver, filter)
-        }
+        val resetFilter = IntentFilter(ACTION_LOCK_SCREEN_RESET)
+        ContextCompat.registerReceiver(
+            this,
+            systemReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        ContextCompat.registerReceiver(
+            this,
+            resetReceiver,
+            resetFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         setContent { IosLockScreenContent(host = this) }
     }
 
@@ -230,12 +247,14 @@ class LockScreenActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         forceShow = intent.getBooleanExtra(EXTRA_FORCE, false)
+        LockScreenGuard.confirmLaunch(this)
         publishClock()
         player?.let { render(it) }
     }
 
     override fun onStart() {
         super.onStart()
+        visibleSinceElapsedMs = SystemClock.elapsedRealtime()
         isVisible = true
         publishClock()
         bound = bindService(
@@ -247,27 +266,25 @@ class LockScreenActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        publishAnimationsEnabled()
+        LockScreenGuard.confirmLaunch(this)
         handler.removeCallbacks(lockStateTicker)
-        val keyguard = getSystemService(KeyguardManager::class.java)
-        val interactive = getSystemService(PowerManager::class.java)?.isInteractive == true
-        if (!forceShow && interactive && keyguard?.isKeyguardLocked == false) {
-            finishWithoutTransition()
-            return
-        }
-        val unlocked = keyguard?.isDeviceLocked == false
-        deviceUnlocked = unlocked
-        if (!unlocked && interactive) {
-            handler.postDelayed(lockStateTicker, LOCK_STATE_POLL_MS)
-        }
+        if (handleSelfHeal()) return
+        handler.postDelayed(lockStateTicker, LOCK_STATE_POLL_MS)
     }
 
     override fun onPause() {
         handler.removeCallbacks(lockStateTicker)
         super.onPause()
+        if (getSystemService(PowerManager::class.java)?.isInteractive == false) {
+            finishingForDismiss = false
+            finishWithoutTransition()
+        }
     }
 
     override fun onStop() {
         isVisible = false
+        visibleSinceElapsedMs = 0L
         handler.removeCallbacks(lockStateTicker)
         handler.removeCallbacks(progressTicker)
         if (bound) {
@@ -278,12 +295,41 @@ class LockScreenActivity : ComponentActivity() {
             bound = false
         }
         super.onStop()
+        if (!isChangingConfigurations) {
+            finishWithoutTransition()
+        }
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(lockStateTicker)
+        handler.removeCallbacks(progressTicker)
         isVisible = false
+        visibleSinceElapsedMs = 0L
         runCatching { unregisterReceiver(systemReceiver) }
+        runCatching { unregisterReceiver(resetReceiver) }
+        LockScreenGuard.clearPendingLaunch(this)
+        resetLaunchThrottle()
+        if (!finishingForDismiss) resetLockCycleDismissal()
         super.onDestroy()
+    }
+
+    private fun handleSelfHeal(): Boolean {
+        val interactive = getSystemService(PowerManager::class.java)?.isInteractive == true
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        deviceUnlocked = keyguard?.isDeviceLocked == false
+        val reason = lockScreenExitReason(
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            visibleSinceElapsedMs = visibleSinceElapsedMs,
+            isInteractive = interactive,
+            isKeyguardLocked = keyguard?.isKeyguardLocked != false,
+            userPresent = false,
+            forceShow = forceShow,
+        )
+        if (reason == LockScreenExitReason.NONE) return false
+        Timber.tag(TAG).d("Lock screen artwork closing: %s", reason)
+        finishingForDismiss = false
+        finishWithoutTransition()
+        return true
     }
 
     private fun render(active: Player) {
@@ -316,11 +362,20 @@ class LockScreenActivity : ComponentActivity() {
 
     private fun publishClock() {
         val now = LocalDateTime.now()
-        clock = now.format(clockFormatter)
+        clock = formatLockScreenClock(now, DateFormat.is24HourFormat(this))
         val rawDate = now.format(dateFormatterForLocale(Locale.getDefault()))
         dateLine = rawDate.replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
         }
+    }
+
+    private fun publishAnimationsEnabled() {
+        val animatorScale = Settings.Global.getFloat(
+            contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+        animationsEnabled = lockScreenAnimationsEnabled(animatorScale)
     }
 
     fun toggle() {
@@ -347,12 +402,14 @@ class LockScreenActivity : ComponentActivity() {
     }
 
     fun dismissToSystemLockScreen() {
+        finishingForDismiss = true
+        LockScreenGuard.clearPendingLaunch(this)
         dismissedForCurrentLockCycle = true
         finishWithoutTransition()
     }
 
     private fun finishWithoutTransition() {
-        finish()
+        if (!isFinishing) finishAndRemoveTask()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         } else {
@@ -380,7 +437,7 @@ class LockScreenActivity : ComponentActivity() {
     companion object {
         private const val TAG = "LockScreen"
         private const val EXTRA_FORCE = "force"
-        private const val LOCK_STATE_POLL_MS = 400L
+        private const val LOCK_STATE_POLL_MS = 1000L
 
         private val visible = AtomicBoolean(false)
 
@@ -391,7 +448,17 @@ class LockScreenActivity : ComponentActivity() {
             }
 
         @Volatile
-        var dismissedForCurrentLockCycle: Boolean = false
+        private var dismissedUntilElapsedMs: Long = 0L
+
+        var dismissedForCurrentLockCycle: Boolean
+            get() = lockScreenDismissBlocked(SystemClock.elapsedRealtime(), dismissedUntilElapsedMs)
+            private set(value) {
+                dismissedUntilElapsedMs = if (value) {
+                    lockScreenDismissDeadline(SystemClock.elapsedRealtime())
+                } else {
+                    0L
+                }
+            }
 
         private val lastLaunchElapsed = AtomicLong(0L)
 
@@ -405,8 +472,7 @@ class LockScreenActivity : ComponentActivity() {
         var dateLine by mutableStateOf("")
         var positionMs by mutableLongStateOf(0L)
         var durationMs by mutableLongStateOf(0L)
-
-        private val clockFormatter = DateTimeFormatter.ofPattern("H:mm")
+        var animationsEnabled by mutableStateOf(true)
 
         private fun dateFormatterForLocale(locale: Locale): DateTimeFormatter =
             if (locale.language == "es") {
@@ -416,7 +482,17 @@ class LockScreenActivity : ComponentActivity() {
             }
 
         fun resetLockCycleDismissal() {
-            dismissedForCurrentLockCycle = false
+            dismissedUntilElapsedMs = 0L
+        }
+
+        fun resetLaunchThrottle() {
+            lastLaunchElapsed.set(0L)
+        }
+
+        fun resetLockCycleState() {
+            visible.set(false)
+            lastLaunchElapsed.set(0L)
+            dismissedUntilElapsedMs = 0L
         }
 
         fun show(context: Context) {
@@ -446,6 +522,17 @@ class LockScreenActivity : ComponentActivity() {
             if (!lockScreenLaunchThrottleAllows(now, last)) return
             if (!lastLaunchElapsed.compareAndSet(last, now)) return
 
+            val state = LockScreenGuard.resolveState(context)
+            if (!lockScreenLaunchAllowed(state, System.currentTimeMillis())) {
+                Timber.tag(TAG).d(
+                    "Lock screen artwork skipped: safeModeUntil=%d pendingLaunch=%d",
+                    state.safeModeUntilMs,
+                    state.pendingLaunchAtMs,
+                )
+                return
+            }
+
+            LockScreenGuard.markLaunchPending(context)
             val launch = Intent(context, LockScreenActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -457,6 +544,7 @@ class LockScreenActivity : ComponentActivity() {
                 context.startActivity(launch)
             } catch (error: Exception) {
                 Timber.tag(TAG).w(error, "Lock screen startActivity blocked; keeping media notification")
+                LockScreenGuard.recordFailure(context, LOCK_SCREEN_FAILURE_REASON_START_EXCEPTION)
             }
         }
     }
@@ -561,7 +649,6 @@ private fun launchFirstValidSettingsIntent(context: Context, intents: List<Inten
 
 @Composable
 private fun IosLockScreenContent(host: LockScreenActivity) {
-    val context = LocalContext.current
     val title = LockScreenActivity.trackTitle
     val artist = LockScreenActivity.artist
     val artwork = LockScreenActivity.artwork
@@ -576,21 +663,21 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
     val unlockActionLabel = stringResource(R.string.lock_screen_unlock)
     val dismissActionLabel = stringResource(R.string.lock_screen_dismiss)
 
-    // Shared CPU-blurred dithered ambient backdrop (<3ms on Dispatchers.Default, zero RenderEffect)
-    val blurredBackdrop = rememberAmbientBlurredBitmap(
-        imageUrl = artwork,
-        size = 72,
-        blurRadius = 5,
-    )
-
-    val coverScale by animateFloatAsState(
-        targetValue = if (playing) 1f else 0.87f,
-        animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "iosCoverScale",
-    )
+    val targetCoverScale = lockScreenCoverScale(playing)
+    // animateFloatAsState starts at its target value, so opening the cover never animates
+    // its first frame. With system animations disabled, skip the animation entirely.
+    val coverScale = if (LockScreenActivity.animationsEnabled) {
+        animateFloatAsState(
+            targetValue = targetCoverScale,
+            animationSpec = spring(
+                dampingRatio = 0.6f,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            label = "iosCoverScale",
+        ).value
+    } else {
+        targetCoverScale
+    }
 
     val coverShape = RoundedCornerShape(22.dp)
     val glassCardShape = RoundedCornerShape(28.dp)
@@ -640,28 +727,11 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                 onDragCancel = { verticalDrag = 0f },
             )
         }
-        Crossfade(
-            targetState = blurredBackdrop,
-            animationSpec = tween(420),
-            label = "iosLockBackdrop",
+        LockScreenCrossfadedBackdrop(
+            imageUrl = artwork,
+            animationsEnabled = LockScreenActivity.animationsEnabled,
             modifier = Modifier.fillMaxSize(),
-        ) { backdrop ->
-            if (backdrop != null) {
-                Image(
-                    bitmap = backdrop,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.Medium,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF0A0A0D)),
-                )
-            }
-        }
+        )
 
         // iOS depth tint scrim
         Box(
@@ -752,7 +822,7 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                         scaleY = coverScale
                     }
                     .shadow(
-                        elevation = 28.dp,
+                        elevation = (28f * coverScale).dp,
                         shape = coverShape,
                         ambientColor = Color.Black.copy(alpha = 0.60f),
                         spotColor = Color.Black.copy(alpha = 0.70f),
@@ -767,17 +837,12 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                         onClick = { host.dismissToSystemLockScreen() },
                     ),
             ) {
-                if (artwork != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(artwork)
-                            .size(800, 800)
-                            .build(),
-                        contentDescription = stringResource(R.string.album_art),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                LockScreenCrossfadedCover(
+                    artwork = artwork,
+                    animationsEnabled = LockScreenActivity.animationsEnabled,
+                    contentDescription = stringResource(R.string.album_art),
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
             if (layout.scrollable) {

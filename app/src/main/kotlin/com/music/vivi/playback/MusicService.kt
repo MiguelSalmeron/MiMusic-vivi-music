@@ -25,6 +25,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
 import androidx.datastore.preferences.core.edit
@@ -339,6 +340,8 @@ class MusicService :
 
     private var lockScreenLaunchJob: Job? = null
     private var lastPausedElapsedMs: Long = 0L
+    private var screenStateReceiverRegistered = false
+    private var lockScreenResetReceiverRegistered = false
 
     private var queueSaveJob: Job? = null
     private var persistenceWriteJob: Job? = null
@@ -496,14 +499,15 @@ class MusicService :
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     lockScreenLaunchJob?.cancel()
-                    LockScreenActivity.resetLockCycleDismissal()
+                    // Close the cover on every screen-off cycle. It is not launched while the
+                    // screen is off; on SCREEN_ON it only relaunches if playback is active or
+                    // paused for less than the 3 min grace window.
+                    LockScreenActivity.resetLockCycleState()
+                    LockScreenGuard.clearPendingLaunch(this@MusicService)
                     if (!player.isPlaying) {
                         scope.launch(Dispatchers.IO) {
                             discordRpc?.closeRPC()
                         }
-                    }
-                    if (isLockScreenPlaybackEligible()) {
-                        scheduleLockScreenOnScreenOff()
                     }
                 }
                 Intent.ACTION_SCREEN_ON -> {
@@ -515,14 +519,76 @@ class MusicService :
                             }
                         }
                     }
-                    maybeShowLockScreen()
+                    scheduleLockScreenOnScreenOn()
                 }
                 Intent.ACTION_USER_PRESENT -> {
                     lockScreenLaunchJob?.cancel()
-                    LockScreenActivity.resetLockCycleDismissal()
+                    LockScreenActivity.resetLockCycleState()
+                    LockScreenGuard.clearPendingLaunch(this@MusicService)
                 }
             }
         }
+    }
+
+    private val lockScreenResetReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != ACTION_LOCK_SCREEN_RESET) return
+            lockScreenLaunchJob?.cancel()
+            LockScreenActivity.resetLockCycleState()
+            ensureScreenStateReceiverRegistered()
+            Timber.tag(TAG).d(
+                "Lock screen recovery reset; screen receiver registered=%s",
+                screenStateReceiverRegistered,
+            )
+        }
+    }
+
+    private fun ensureScreenStateReceiverRegistered() {
+        if (screenStateReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            screenStateReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        screenStateReceiverRegistered = true
+    }
+
+    private fun unregisterScreenStateReceiver() {
+        if (!screenStateReceiverRegistered) return
+        try {
+            unregisterReceiver(screenStateReceiver)
+        } catch (error: IllegalArgumentException) {
+            Timber.tag(TAG).w(error, "Screen state receiver was not registered")
+        }
+        screenStateReceiverRegistered = false
+    }
+
+    private fun ensureLockScreenResetReceiverRegistered() {
+        if (lockScreenResetReceiverRegistered) return
+        val filter = IntentFilter(ACTION_LOCK_SCREEN_RESET)
+        ContextCompat.registerReceiver(
+            this,
+            lockScreenResetReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        lockScreenResetReceiverRegistered = true
+    }
+
+    private fun unregisterLockScreenResetReceiver() {
+        if (!lockScreenResetReceiverRegistered) return
+        try {
+            unregisterReceiver(lockScreenResetReceiver)
+        } catch (error: IllegalArgumentException) {
+            Timber.tag(TAG).w(error, "Lock screen reset receiver was not registered")
+        }
+        lockScreenResetReceiverRegistered = false
     }
 
     private fun isLockScreenPlaybackEligible(): Boolean {
@@ -533,18 +599,17 @@ class MusicService :
         if (player.isPlaying || (player.playWhenReady && state == Player.STATE_BUFFERING)) {
             return true
         }
-        return lastPausedElapsedMs > 0L &&
-            (SystemClock.elapsedRealtime() - lastPausedElapsedMs) <= LOCK_SCREEN_PAUSE_GRACE_MS
+        return lockScreenPauseGraceActive(lastPausedElapsedMs, SystemClock.elapsedRealtime())
     }
 
-    private fun scheduleLockScreenOnScreenOff() {
+    private fun scheduleLockScreenOnScreenOn() {
         lockScreenLaunchJob?.cancel()
         lockScreenLaunchJob = scope.launch {
             val power = getSystemService(PowerManager::class.java)
             val keyguard = getSystemService(KeyguardManager::class.java) ?: return@launch
-            for (delayMs in LOCK_SCREEN_OFF_RETRY_DELAYS_MS) {
+            for (delayMs in LOCK_SCREEN_ON_RETRY_DELAYS_MS) {
                 if (delayMs > 0L) delay(delayMs)
-                if (power?.isInteractive == true) break
+                if (power?.isInteractive != true) break
                 if (!isLockScreenPlaybackEligible()) break
                 if (LockScreenActivity.isVisible || LockScreenActivity.dismissedForCurrentLockCycle) break
                 if (keyguard.isKeyguardLocked) {
@@ -599,6 +664,7 @@ class MusicService :
         cachedCrossfadeEnabled = ViviPrefCache.get(CrossfadeEnabledKey) ?: false
         cachedStopMusicOnTaskClear = ViviPrefCache.get(StopMusicOnTaskClearKey) ?: false
         cachedLockScreenArtwork = ViviPrefCache.get(LockScreenArtworkKey) ?: true
+        LockScreenGuard.initialize(this)
 
         // Keep values synchronized with future changes asynchronously
         scope.launch {
@@ -674,12 +740,8 @@ class MusicService :
         connectivityManager = getSystemService()!!
         connectivityObserver = NetworkConnectivityObserver(this)
 
-        val screenStateFilter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_USER_PRESENT)
-        }
-        registerReceiver(screenStateReceiver, screenStateFilter)
+        ensureScreenStateReceiverRegistered()
+        ensureLockScreenResetReceiverRegistered()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(android.app.NotificationManager::class.java)
                 ?.deleteNotificationChannel("lock_screen_artwork")
@@ -3501,11 +3563,8 @@ class MusicService :
         if (cachedPersistentQueue) saveQueueToDisk()
         serviceJob.cancel()
 
-        try {
-            unregisterReceiver(screenStateReceiver)
-        } catch (e: Exception) {
-            // Ignore
-        }
+        unregisterScreenStateReceiver()
+        unregisterLockScreenResetReceiver()
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         castConnectionHandler?.release()
         if (discordRpc?.isRpcRunning() == true) {
@@ -3550,6 +3609,8 @@ class MusicService :
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = mediaSession
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureScreenStateReceiverRegistered()
+        ensureLockScreenResetReceiverRegistered()
         val action = intent?.action
         if (action == null || !isAllowedMusicServiceAction(action)) {
             if (action != null && action.startsWith(WIDGET_ACTION_PREFIX)) {
@@ -3908,8 +3969,7 @@ class MusicService :
         // Constants for audio normalization
         private const val MAX_GAIN_MB = 300 // Maximum gain in millibels (3 dB)
         private const val MIN_GAIN_MB = -1500 // Minimum gain in millibels (-15 dB)
-        private const val LOCK_SCREEN_PAUSE_GRACE_MS = 180_000L
-        private val LOCK_SCREEN_OFF_RETRY_DELAYS_MS = longArrayOf(0L, 300L, 500L)
+        private val LOCK_SCREEN_ON_RETRY_DELAYS_MS = longArrayOf(0L, 300L, 500L)
 
         private const val TAG = "MusicService"
 
