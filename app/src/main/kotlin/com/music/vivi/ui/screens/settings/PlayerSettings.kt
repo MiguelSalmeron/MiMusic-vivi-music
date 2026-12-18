@@ -61,8 +61,11 @@ import com.music.vivi.constants.EnableGoogleCastKey
 import com.music.vivi.constants.HistoryDuration
 import com.music.vivi.constants.KeepScreenOn
 import com.music.vivi.constants.LockScreenArtworkKey
+import com.music.vivi.constants.LockScreenNotificationBadgeKey
 import com.music.vivi.playback.LockScreenNotificationService
 import com.music.vivi.playback.batteryOptimizationIgnored
+import com.music.vivi.playback.lockScreenAllCorePermissionsGranted
+import com.music.vivi.playback.lockScreenArtworkTargetValue
 import com.music.vivi.playback.miuiLockPermissionsGranted
 import com.music.vivi.playback.openBatteryOptimizationSettings
 import com.music.vivi.playback.openMiuiLockPermissionSettings
@@ -202,27 +205,55 @@ fun PlayerSettings(
         LockScreenArtworkKey,
         defaultValue = true
     )
+    val (notifBadgeEnabled, onNotifBadgeEnabledChange) = rememberPreference(
+        LockScreenNotificationBadgeKey,
+        defaultValue = false
+    )
     var hasOverlayPermission by remember { mutableStateOf(overlayPermissionGranted(context)) }
     var hasMiuiLockPermissions by remember { mutableStateOf(miuiLockPermissionsGranted(context)) }
+    var hasAllCorePermissions by remember {
+        mutableStateOf(lockScreenAllCorePermissionsGranted(context))
+    }
     var hasBatteryUnrestricted by remember { mutableStateOf(batteryOptimizationIgnored(context)) }
     var hasNotifListener by remember { mutableStateOf(LockScreenNotificationService.isEnabled(context)) }
 
-    DisposableEffect(lifecycleOwner, context) {
+    DisposableEffect(lifecycleOwner, context, lockScreenArtwork, notifBadgeEnabled) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasOverlayPermission = overlayPermissionGranted(context)
                 hasMiuiLockPermissions = miuiLockPermissionsGranted(context)
+                hasAllCorePermissions = lockScreenAllCorePermissionsGranted(context)
                 hasBatteryUnrestricted = batteryOptimizationIgnored(context)
                 hasNotifListener = LockScreenNotificationService.isEnabled(context)
+                if (lockScreenArtwork && !hasAllCorePermissions) {
+                    onLockScreenArtworkChange(false)
+                }
+                if (notifBadgeEnabled && !hasNotifListener) {
+                    onNotifBadgeEnabledChange(false)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val updateNotifBadge: (Boolean) -> Unit = { enabled ->
+        if (!enabled) {
+            onNotifBadgeEnabledChange(false)
+        } else if (LockScreenNotificationService.isEnabled(context)) {
+            onNotifBadgeEnabledChange(true)
+        } else {
+            onNotifBadgeEnabledChange(false)
+            LockScreenNotificationService.openSettings(context)
+        }
+    }
+
     val updateLockScreenArtwork: (Boolean) -> Unit = { enabled ->
-        onLockScreenArtworkChange(enabled)
-        if (enabled) {
+        val permissionsGranted = lockScreenAllCorePermissionsGranted(context)
+        onLockScreenArtworkChange(
+            lockScreenArtworkTargetValue(enabled, permissionsGranted)
+        )
+        if (enabled && !permissionsGranted) {
             if (!overlayPermissionGranted(context)) {
                 openOverlayPermissionSettings(context)
             } else if (!miuiLockPermissionsGranted(context)) {
@@ -924,7 +955,17 @@ fun PlayerSettings(
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.ic_lock_screen),
                     title = { Text(stringResource(R.string.lock_screen_artwork)) },
-                    description = { Text(stringResource(R.string.lock_screen_artwork_desc)) },
+                    description = {
+                        Text(
+                            stringResource(
+                                if (!hasAllCorePermissions) {
+                                    R.string.lock_screen_requires_permission
+                                } else {
+                                    R.string.lock_screen_artwork_desc
+                                }
+                            )
+                        )
+                    },
                     trailingContent = {
                         Switch(
                             checked = lockScreenArtwork,
@@ -985,7 +1026,7 @@ fun PlayerSettings(
                             description = {
                                 Text(
                                     stringResource(
-                                        if (hasNotifListener) {
+                                        if (notifBadgeEnabled) {
                                             R.string.lock_screen_notif_indicator_on
                                         } else {
                                             R.string.lock_screen_notif_indicator_off
@@ -993,7 +1034,22 @@ fun PlayerSettings(
                                     )
                                 )
                             },
-                            onClick = { LockScreenNotificationService.openSettings(context) },
+                            trailingContent = {
+                                Switch(
+                                    checked = notifBadgeEnabled,
+                                    onCheckedChange = updateNotifBadge,
+                                    thumbContent = {
+                                        Icon(
+                                            painter = painterResource(
+                                                id = if (notifBadgeEnabled) R.drawable.check else R.drawable.close
+                                            ),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                                        )
+                                    }
+                                )
+                            },
+                            onClick = { updateNotifBadge(!notifBadgeEnabled) },
                             isExpressive = true
                         )
                     )
