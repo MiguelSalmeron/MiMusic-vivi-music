@@ -84,6 +84,7 @@ fun MimusicSyncSettings(
     val (showPresence, onShowPresenceChange) =
         rememberPreference(MimusicPresenceBannerKey, DEFAULT_MIMUSIC_PRESENCE_BANNER)
     val (cloudRecaps, onCloudRecapsChange) = rememberPreference(CloudRecapsKey, false)
+    var action by remember { mutableStateOf<String?>(null) }
     val backfill by MimusicListenBackfill.progress.collectAsState()
 
     fun refreshSessionState() {
@@ -160,7 +161,7 @@ fun MimusicSyncSettings(
                     message = context.getString(R.string.mimusic_sync_saved)
                     refreshSessionState()
                 },
-                enabled = !busy && supabaseUrl.isNotBlank() && anonKey.isNotBlank(),
+                enabled = !signedIn && !busy && supabaseUrl.isNotBlank() && anonKey.isNotBlank(),
             ) {
                 Text(stringResource(R.string.mimusic_sync_save))
             }
@@ -227,9 +228,7 @@ fun MimusicSyncSettings(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {
-                        MimusicSync.signOut(context)
-                        refreshSessionState()
-                        message = context.getString(R.string.mimusic_sync_signed_out)
+                        action = "exit"
                     },
                 ) {
                     Text(stringResource(R.string.mimusic_sync_sign_out))
@@ -270,41 +269,68 @@ fun MimusicSyncSettings(
             )
         }
 
-        if (signedIn) {
-            OutlinedButton(
-                onClick = {
-                    if (backfill.running) {
-                        MimusicListenBackfill.stop()
-                    } else {
-                        MimusicListenBackfill.start(context)
-                    }
-                },
-                enabled = cloudRecaps,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (backfill.running) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.size(8.dp))
+        if (cloud.legacy.archived()) Text("Cola anterior protegida. Requiere revisión antes de recuperar.")
+        val uid = cloud.accountId()
+        if (signedIn && uid != null) {
+            val db = remember { MimusicListenBackfill.database(context) }
+            val inventory by remember(uid) { db.listenInventory(uid) }.collectAsState(initial = null)
+            inventory?.let { inv ->
+                fun minutes(ms: Long) = "%.2f".format(ms / 60000.0)
+                fun date(ms: Long?) = ms?.let { java.text.DateFormat.getDateInstance().format(java.util.Date(it)) } ?: "—"
+                Text("Historial local · ${date(inv.oldest)} – ${date(inv.newest)}")
+                Text("${inv.total} escuchas · ${minutes(inv.minutesMs)} min")
+                Text("≥30 s · ${inv.eligible} (${minutes(inv.eligibleMs)} min) · <30 s · ${inv.total - inv.eligible} (${minutes(inv.minutesMs - inv.eligibleMs)} min)")
+                Text("Sin asignar · ${inv.unowned} · Cuenta actual · ${inv.confirmed} confirmadas · ${inv.pending} pendientes · ${inv.rejected} rechazadas")
+                Text("Última ejecución · ${backfill.processed} procesadas · ${backfill.inserted} insertadas · ${backfill.duplicates} duplicadas · ${backfill.rejected} rechazadas")
+                backfill.smoke?.let { Text(it) }
+                backfill.message?.let { Text(it) }
+                val available by androidx.compose.runtime.produceState(false, inv.unowned) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { db.smokeCandidate() != null }
                 }
-                Text(
-                    if (backfill.running) {
-                        stringResource(R.string.mimusic_backfill_progress, backfill.uploadedInRun)
-                    } else {
-                        stringResource(R.string.mimusic_backfill_history)
-                    },
-                )
+                OutlinedButton(onClick = { action = "smoke" }, enabled = available && !backfill.running) {
+                    Text("Probar 1 escucha histórica")
+                }
+                OutlinedButton(onClick = { action = "bulk" }, enabled = inv.unowned > 0 && !backfill.running) {
+                    Text("Sincronizar historial sin asignar")
+                }
+                action?.let { choice ->
+                    val exit = choice == "exit"
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { action = null },
+                        title = { Text(if (exit) "Cerrar sesión" else "Autorizar envío a $uid") },
+                        text = {
+                            Text(when (choice) {
+                                "exit" -> "${inv.pending} pendientes (${minutes(inv.pendingMs)} min). Se conservarán para esta cuenta."
+                                "smoke" -> "Asignar y enviar solo la primera escucha histórica sin dueño. Verificá su hora UTC antes de enviar el resto."
+                                else -> "Asignar las ${inv.unowned} escuchas sin dueño a esta cuenta y enviarlas automáticamente. Confirmá que te pertenecen."
+                            })
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = {
+                                action = null
+                                if (exit) {
+                                    MimusicSync.signOut(context)
+                                    refreshSessionState()
+                                } else scope.launch {
+                                    runCatching { MimusicListenBackfill.authorize(context, uid, choice == "smoke") }
+                                        .onFailure { message = "No se pudo autorizar. Revisá cuenta e inventario." }
+                                }
+                            }) { Text(if (exit) "Cerrar sesión" else "Autorizar") }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = {
+                                action = null
+                                if (exit && inv.pending > 0) MimusicSync.flush(context)
+                            }) { Text(if (exit && inv.pending > 0) "Sincronizar primero" else "Cancelar") }
+                        },
+                    )
+                }
             }
-            when {
-                backfill.done -> Text(
-                    text = stringResource(R.string.mimusic_backfill_done),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                backfill.message != null && !backfill.running -> Text(
-                    text = backfill.message.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+        } else if (signedIn && action == "exit") {
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                MimusicSync.signOut(context)
+                refreshSessionState()
+                action = null
             }
         }
 

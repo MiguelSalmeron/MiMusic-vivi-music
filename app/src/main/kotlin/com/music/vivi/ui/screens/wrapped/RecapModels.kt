@@ -37,6 +37,7 @@ data class RecapAlbum(
 )
 
 @Immutable
+@kotlinx.serialization.Serializable
 data class RecapSummary(
     val totalPlayTimeMs: Long,
     val plays: Int,
@@ -49,6 +50,7 @@ data class RecapSummary(
 )
 
 @Immutable
+@kotlinx.serialization.Serializable
 data class RecapBounds(
     val firstAtMs: Long?,
     val lastAtMs: Long?,
@@ -58,6 +60,7 @@ data class RecapBounds(
 enum class RecapTopKind { SONG, ARTIST, ALBUM, PLAYLIST }
 
 @Immutable
+@kotlinx.serialization.Serializable
 data class RecapTopItem(
     val key: String,
     val title: String?,

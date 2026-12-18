@@ -2,10 +2,6 @@ package com.music.vivi.mimusic
 
 import android.content.Context
 import android.net.Uri
-import androidx.datastore.preferences.core.edit
-import com.music.vivi.constants.CloudRecapsKey
-import com.music.vivi.utils.dataStore
-import com.music.vivi.utils.get
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -21,10 +17,6 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -63,8 +55,7 @@ class MimusicCloud internal constructor(
         fun putString(key: String, value: String)
         fun remove(key: String)
         val outboxFile: File
-        fun cloudRecapsEnabled(): Boolean
-        suspend fun disableCloudRecaps()
+        val privateSyncDir: File get() = File(outboxFile.parentFile, "sync")
     }
 
     private class AndroidStore(private val context: Context) : Store {
@@ -80,24 +71,33 @@ class MimusicCloud internal constructor(
             prefs.edit().remove(key).apply()
         }
 
+        override val privateSyncDir: File get() = context.noBackupFilesDir.resolve("listen-sync")
         override val outboxFile: File
             get() = File(context.filesDir, OUTBOX)
 
-        override fun cloudRecapsEnabled(): Boolean =
-            context.dataStore.get(CloudRecapsKey, false)
-
-        override suspend fun disableCloudRecaps() {
-            context.dataStore.edit { prefs -> prefs[CloudRecapsKey] = false }
-        }
     }
 
     private val json = defaultJson
     private val refreshMutex = Mutex()
     private val flushMutex = Mutex()
-    private val outboxMutex = Mutex()
     private val fileLock = Any()
     private val sessionEpoch = AtomicLong(0)
-    private val outboxFile get() = store.outboxFile
+    internal val legacy = MimusicOutboxMigration(store.outboxFile, store.privateSyncDir)
+
+    @Volatile private var accountSince = 0L
+    fun playbackOwner(start: Long): String? = synchronized(fileLock) {
+        accountId()?.takeIf { start >= accountSince }
+    }
+
+    fun accountId(): String? = tokens()?.let { token ->
+        jwtSub(token.accessToken)?.takeIf { it.isNotBlank() && (token.userId == null || token.userId == it) }
+    }
+
+    internal fun prepareLegacy() {
+        val uid = accountId()
+        legacy.prepare(uid?.takeIf { tokens()?.userId == it }, store.getString(KEY_DEVICE_ID))
+    }
+
 
     internal fun closeHttp() {
         runCatching { http.close() }
@@ -142,7 +142,6 @@ class MimusicCloud internal constructor(
         val contextType: String? = null,
         val contextId: String? = null,
         val deviceLabel: String = "phone",
-        /** Present when cloudRecaps is on; defaults keep old outbox JSON deserializable. */
         val deviceId: String? = null,
         val artistId: String? = null,
         val albumId: String? = null,
@@ -203,12 +202,6 @@ class MimusicCloud internal constructor(
         val clientUpdatedAtMs: Long,
     )
 
-    @Serializable
-    private data class Outbox(
-        val session: PendingSession? = null,
-        val events: List<ListenEventDraft> = emptyList(),
-    )
-
     fun config(): Config? {
         val url = store.getString(KEY_URL)?.trim()?.trimEnd('/') ?: return null
         val anon = store.getString(KEY_ANON)?.trim().orEmpty()
@@ -229,7 +222,7 @@ class MimusicCloud internal constructor(
 
     fun signedIn(): Boolean = tokens() != null
 
-    fun deviceId(): String {
+    @Synchronized fun deviceId(): String {
         val existing = store.getString(KEY_DEVICE_ID)?.trim().orEmpty()
         if (existing.isNotEmpty()) return existing
         val id = UUID.randomUUID().toString()
@@ -239,16 +232,19 @@ class MimusicCloud internal constructor(
     }
 
     fun signOut() {
+        prepareLegacy()
         synchronized(fileLock) {
             sessionEpoch.incrementAndGet()
+            accountSince = nowMs()
             store.remove(KEY_TOKENS)
-            deleteOutboxFilesLocked()
+
         }
     }
 
     suspend fun completeGoogleIdToken(idToken: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val cfg = config() ?: error("MIMUSIC config missing")
+            prepareLegacy()
             val previousUserId = tokens()?.userId
             val body = buildJsonObject {
                 put("provider", "google")
@@ -264,11 +260,11 @@ class MimusicCloud internal constructor(
             val text = res.bodyAsText()
             if (!res.status.isSuccess()) error("auth ${res.status}: $text")
             refreshMutex.withLock {
-                val stored = storeTokenResponse(text)
-                if (previousUserId != null && stored.userId != null && previousUserId != stored.userId) {
-                    synchronized(fileLock) {
+                synchronized(fileLock) {
+                    val stored = storeTokenResponse(text)
+                    if (previousUserId != stored.userId) {
                         sessionEpoch.incrementAndGet()
-                        deleteOutboxFilesLocked()
+                        accountSince = nowMs()
                     }
                 }
             }
@@ -278,130 +274,35 @@ class MimusicCloud internal constructor(
     }
 
     suspend fun pushSession(session: PendingSession): Boolean {
-        val epoch = sessionEpoch.get()
+        val uid = accountId() ?: return false
         val cfg = config()
-        if (cfg == null || tokens() == null) {
-            Timber.tag(TAG).w("session push queued (not signed in or config missing)")
-            queueSession(session, expectedEpoch = epoch)
-            return false
-        }
         return try {
-            val accepted = rpcUpsert(cfg, session)
-            if (!accepted) dropSessionIfNotNewer(session, expectedEpoch = epoch)
-            else Timber.tag(TAG).d("session upsert ok video=%s pos=%d", session.videoId, session.positionMs)
+            checkNotNull(cfg)
+            val accepted = rpcUpsert(cfg, session, uid)
+            legacy.acknowledged(uid, session)
             accepted
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
-            Timber.tag(TAG).w(e, "session push failed; queued")
-            queueSession(session, expectedEpoch = epoch)
+        } catch (e: Exception) {
+            legacy.preserve(uid, session)
             false
         }
     }
 
-    suspend fun enqueueOrSendEvent(draft: ListenEventDraft) {
-        val epoch = sessionEpoch.get()
-        val cfg = config()
-        if (cfg == null || tokens() == null) {
-            Timber.tag(TAG).w("event queued (not signed in)")
-            queueEvent(draft, expectedEpoch = epoch)
-            return
-        }
-        try {
-            insertEvent(cfg, draft)
-            Timber.tag(TAG).d("listen_event ok id=%s playedMs=%d", draft.id, draft.playedMs)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: PermanentListenInsertException) {
-            Timber.tag(TAG).e(e, "listen_event permanent failure; not queued")
-        } catch (e: Throwable) {
-            Timber.tag(TAG).w(e, "event push failed; queued")
-            queueEvent(draft, expectedEpoch = epoch)
-        }
-    }
-
-    suspend fun flush(): Unit = flushMutex.withLock { flushLocked() }
-
-    private suspend fun flushLocked() {
-        val epoch = sessionEpoch.get()
-        val cfg = config() ?: run {
-            Timber.tag(TAG).w("flush skipped: no config")
-            return
-        }
-        if (tokens() == null) {
-            Timber.tag(TAG).w("flush skipped: not signed in")
-            return
-        }
-        try {
-            ensureFreshAccess(cfg)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Timber.tag(TAG).w(e, "flush aborted: cannot refresh token")
-            return
-        }
-        val box = outboxMutex.withLock {
-            if (sessionEpoch.get() != epoch) return
-            readOutboxUnlocked()
-        }
-        if (box.session == null && box.events.isEmpty()) return
-        Timber.tag(TAG).i(
-            "flush start session=%s events=%d",
-            box.session != null,
-            box.events.size,
-        )
-
-        var sessionDone = false
-        val flushedSession = box.session
-        flushedSession?.let { s ->
-            if (sessionEpoch.get() != epoch) return
+    suspend fun flush(): Unit = flushMutex.withLock {
+        val uid = accountId() ?: return@withLock
+        val cfg = config() ?: return@withLock
+        legacy.readSession(uid)?.let { s ->
             try {
-                rpcUpsert(cfg, s)
-                sessionDone = true
-                Timber.tag(TAG).i("flush session ok")
+                rpcUpsert(cfg, s, uid)
+                legacy.acknowledged(uid, s)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Throwable) {
-                Timber.tag(TAG).w(e, "flush session failed")
+            } catch (e: Exception) {
+                Timber.tag(TAG).w("Resume session still pending")
             }
         }
-
-        val removedEventIds = HashSet<String>(box.events.size)
-        for (ev in box.events) {
-            if (sessionEpoch.get() != epoch) return
-            try {
-                insertEvent(cfg, ev)
-                removedEventIds += ev.id
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: PermanentListenInsertException) {
-                Timber.tag(TAG).e(e, "flush event permanent failure id=%s; dropping", ev.id)
-                removedEventIds += ev.id
-            } catch (e: Throwable) {
-                Timber.tag(TAG).w(e, "flush event failed id=%s", ev.id)
-            }
-        }
-
-        // Merge under outboxMutex so events/sessions enqueued concurrently during flush are preserved.
-        outboxMutex.withLock {
-            if (sessionEpoch.get() != epoch) return
-            val current = readOutboxUnlocked()
-            val nextSession = if (
-                sessionDone &&
-                flushedSession != null &&
-                current.session?.clientUpdatedAtMs == flushedSession.clientUpdatedAtMs
-            ) {
-                null
-            } else {
-                current.session
-            }
-            val nextEvents = if (removedEventIds.isEmpty()) {
-                current.events
-            } else {
-                current.events.filterNot { it.id in removedEventIds }
-            }
-            writeOutboxUnlocked(Outbox(session = nextSession, events = nextEvents), expectedEpoch = epoch)
-        }
+        Unit
     }
 
     suspend fun fetchLastSession(): LastSession? = withContext(Dispatchers.IO) {
@@ -501,11 +402,10 @@ class MimusicCloud internal constructor(
             Timber.tag(TAG).e("refresh failed status=%s", res.status)
             error("refresh ${res.status}: $text")
         }
-        if (sessionEpoch.get() != epoch) {
-            Timber.tag(TAG).i("discarding refresh response after signOut/account change")
-            error("signed out during refresh")
+        synchronized(fileLock) {
+            check(sessionEpoch.get() == epoch) { "signed out during refresh" }
+            storeTokenResponse(text, previousRefresh = refresh)
         }
-        storeTokenResponse(text, previousRefresh = refresh)
         Timber.tag(TAG).i("token refreshed")
     }
 
@@ -528,7 +428,7 @@ class MimusicCloud internal constructor(
         return stored
     }
 
-    private suspend fun rpcUpsert(cfg: Config, s: PendingSession): Boolean {
+    private suspend fun rpcUpsert(cfg: Config, s: PendingSession, uid: String): Boolean {
         val body = buildJsonObject {
             put("p_video_id", s.videoId)
             put("p_title", s.title)
@@ -541,6 +441,7 @@ class MimusicCloud internal constructor(
             put("p_client_updated_at", Instant.ofEpochMilli(s.clientUpdatedAtMs).toString())
         }
         val (status, text) = authedRequest(cfg, "upsert_last_session") { token ->
+            check(jwtSub(token) == uid)
             http.post("${cfg.supabaseUrl}/rest/v1/rpc/upsert_last_session") {
                 header("apikey", cfg.anonKey)
                 header("Authorization", "Bearer $token")
@@ -553,56 +454,6 @@ class MimusicCloud internal constructor(
             error("rpc $status: $text")
         }
         return text.trim() == "true"
-    }
-
-    private suspend fun insertEvent(cfg: Config, d: ListenEventDraft) {
-        val includeMeta = cloudRecapsEnabled()
-
-        suspend fun postOnce(withMeta: Boolean): AuthedHttpResult =
-            authedRequest(cfg, "listen_events") { token ->
-                val userId = jwtSub(token) ?: tokens()?.userId ?: error("no sub in JWT")
-                val row = buildListenEventRow(userId, d, withMeta)
-                http.post("${cfg.supabaseUrl}/rest/v1/listen_events") {
-                    header("apikey", cfg.anonKey)
-                    header("Authorization", "Bearer $token")
-                    header("Prefer", "resolution=ignore-duplicates,return=minimal")
-                    contentType(ContentType.Application.Json)
-                    setBody(listOf(row))
-                }
-            }
-
-        val (status, text) = postOnce(includeMeta)
-        if (status == HttpStatusCode.Conflict || status.isSuccess()) {
-            return
-        }
-        // Flag on + schema still old: retry once with legacy JSON, then disable cloudRecaps.
-        if (includeMeta && status == HttpStatusCode.BadRequest && isUnknownColumnError(text)) {
-            Timber.tag(TAG).e(
-                "listen_events unknown column; retrying once without new fields: %s",
-                text.take(200),
-            )
-            val (retryStatus, retryText) = postOnce(withMeta = false)
-            if (retryStatus == HttpStatusCode.Conflict || retryStatus.isSuccess()) {
-                Timber.tag(TAG).i("schema viejo, desactivo cloudRecaps")
-                disableCloudRecaps()
-                return
-            }
-            Timber.tag(TAG).e("listen_events legacy retry failed status=%s", retryStatus)
-            error("insert ${retryStatus}: $retryText")
-        }
-        if (status == HttpStatusCode.BadRequest && isUnknownColumnError(text)) {
-            Timber.tag(TAG).e("listen_events unknown column: %s", text.take(200))
-            throw PermanentListenInsertException("unknown column: ${text.take(120)}")
-        }
-        Timber.tag(TAG).e("listen_events status=%s", status)
-        error("insert $status: $text")
-    }
-
-    fun cloudRecapsEnabled(): Boolean = store.cloudRecapsEnabled()
-
-    private suspend fun disableCloudRecaps() {
-        store.disableCloudRecaps()
-        MimusicSync.invalidateRecapCaches()
     }
 
     private fun isUnknownColumnError(body: String): Boolean {
@@ -734,7 +585,45 @@ class MimusicCloud internal constructor(
         return text.trim().toIntOrNull() ?: 0
     }
 
-    suspend fun statsBounds(): JsonObject? {
+    data class ListenUpload(val draft: ListenEventDraft, val isLegacy: Boolean)
+
+    @Serializable
+    data class IngestResult(
+        val position: Int,
+        val id: String,
+        val status: String,
+        @SerialName("remote_id") val remoteId: String?,
+        val reason: String?,
+        val retryable: Boolean,
+    )
+
+    @Serializable
+    data class IngestReceipt(
+        val received: Int,
+        val inserted: Int,
+        val duplicates: Int,
+        val rejected: Int,
+        val results: List<IngestResult>,
+    )
+
+    suspend fun ingestListenEventsV2(userId: String, batch: List<ListenUpload>): IngestReceipt {
+        val cfg = config() ?: error("no config")
+        val payload = buildIngestPayload(batch)
+        val (status, text) = authedRequest(cfg, "ingest_listen_events_v2") { access ->
+            check(jwtSub(access) == userId) { "Listen upload account changed" }
+            http.post("${cfg.supabaseUrl}/rest/v1/rpc/ingest_listen_events_v2") {
+                header("apikey", cfg.anonKey)
+                header("Authorization", "Bearer $access")
+                contentType(ContentType.Application.Json)
+                setBody(payload)
+            }
+        }
+        check(status.isSuccess()) { "ingest_listen_events_v2 $status" }
+        check(accountId() == userId)
+        return parseIngestReceipt(text, batch)
+    }
+
+    suspend fun statsBounds(deviceLabel: String? = null, excludeVideos: Boolean = false): JsonObject? {
         val cfg = config() ?: return null
         if (tokens() == null) return null
         return try {
@@ -743,7 +632,7 @@ class MimusicCloud internal constructor(
                     header("apikey", cfg.anonKey)
                     header("Authorization", "Bearer $access")
                     contentType(ContentType.Application.Json)
-                    setBody(buildJsonObject { })
+                    setBody(buildJsonObject { put("p_device_label", deviceLabel?.let(::JsonPrimitive) ?: JsonNull); put("p_exclude_videos", excludeVideos) })
                 }
             }
             if (!status.isSuccess()) error("stats_bounds $status: $text")
@@ -761,11 +650,13 @@ class MimusicCloud internal constructor(
         toDate: String,
         tz: String,
         excludeVideos: Boolean,
+        deviceLabel: String? = null,
     ): JsonObject? {
         val cfg = config() ?: return null
         if (tokens() == null) return null
         return try {
             val body = buildJsonObject {
+                put("p_device_label", deviceLabel?.let(::JsonPrimitive) ?: JsonNull)
                 put("p_from", fromDate)
                 put("p_to", toDate)
                 put("p_tz", tz)
@@ -853,77 +744,6 @@ class MimusicCloud internal constructor(
     fun anonKey(): String? = config()?.anonKey
     fun supabaseUrl(): String? = config()?.supabaseUrl
 
-    private suspend fun queueSession(s: PendingSession, expectedEpoch: Long? = null) = outboxMutex.withLock {
-        if (expectedEpoch != null && sessionEpoch.get() != expectedEpoch) return@withLock
-        val box = readOutboxUnlocked()
-        val next = when {
-            box.session != null && box.session.clientUpdatedAtMs > s.clientUpdatedAtMs -> box
-            else -> box.copy(session = s)
-        }
-        writeOutboxUnlocked(next, expectedEpoch = expectedEpoch)
-    }
-
-    private suspend fun dropSessionIfNotNewer(s: PendingSession, expectedEpoch: Long? = null) = outboxMutex.withLock {
-        if (expectedEpoch != null && sessionEpoch.get() != expectedEpoch) return@withLock
-        val box = readOutboxUnlocked()
-        if (box.session?.clientUpdatedAtMs == s.clientUpdatedAtMs) {
-            writeOutboxUnlocked(box.copy(session = null), expectedEpoch = expectedEpoch)
-        }
-    }
-
-    private suspend fun queueEvent(d: ListenEventDraft, expectedEpoch: Long? = null) = outboxMutex.withLock {
-        if (expectedEpoch != null && sessionEpoch.get() != expectedEpoch) return@withLock
-        val box = readOutboxUnlocked()
-        if (box.events.any { it.id == d.id }) return@withLock
-        writeOutboxUnlocked(box.copy(events = (box.events + d).takeLast(2000)), expectedEpoch = expectedEpoch)
-    }
-
-    private fun readOutboxUnlocked(): Outbox = synchronized(fileLock) {
-        val target = outboxFile
-        if (!target.exists()) return Outbox()
-        runCatching { json.decodeFromString<Outbox>(target.readText()) }.getOrDefault(Outbox())
-    }
-
-    private fun writeOutboxUnlocked(o: Outbox, expectedEpoch: Long? = null) {
-        synchronized(fileLock) {
-            if (expectedEpoch != null && sessionEpoch.get() != expectedEpoch) return
-            val target = outboxFile
-            target.parentFile?.mkdirs()
-            val tmp = File(target.parentFile, "${target.name}.tmp")
-            val bytes = json.encodeToString(o).toByteArray(Charsets.UTF_8)
-            try {
-                FileOutputStream(tmp).use { fos ->
-                    fos.write(bytes)
-                    fos.flush()
-                    runCatching { fos.fd.sync() }
-                }
-                try {
-                    Files.move(
-                        tmp.toPath(),
-                        target.toPath(),
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING,
-                    )
-                } catch (_: AtomicMoveNotSupportedException) {
-                    Files.move(
-                        tmp.toPath(),
-                        target.toPath(),
-                        StandardCopyOption.REPLACE_EXISTING,
-                    )
-                }
-            } catch (e: Throwable) {
-                runCatching { tmp.delete() }
-                throw e
-            }
-        }
-    }
-
-    private fun deleteOutboxFilesLocked() {
-        val target = outboxFile
-        runCatching { target.delete() }
-        runCatching { File(target.parentFile, "${target.name}.tmp").delete() }
-    }
-
     companion object {
         private const val TAG = "MIMUSIC"
         private const val PREFS = "mimusic_cloud"
@@ -970,13 +790,43 @@ class MimusicCloud internal constructor(
             put("device_label", d.deviceLabel)
             if (includeMeta) {
                 put("device_id", d.deviceId?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("artist_id", d.artistId?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("album_id", d.albumId?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("artist_id", ListenMetadataSanitizer.artistId(d.artistId)?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("album_id", ListenMetadataSanitizer.albumId(d.albumId)?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("album_title", d.albumTitle?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("thumbnail_url", d.thumbnailUrl?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("context_name", d.contextName?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("is_video", d.isVideo)
             }
+        }
+
+        internal fun buildIngestPayload(batch: List<ListenUpload>): JsonObject {
+            require(batch.size in 1..500)
+            val events = batch.map { (draft, legacy) ->
+                require(draft.playedMs > 0)
+                require(UUID.fromString(draft.id).toString() == draft.id)
+                val row = buildListenEventRow("", draft, true)
+                JsonObject((row - "user_id") + ("is_legacy" to JsonPrimitive(legacy)))
+            }
+            return buildJsonObject { put("p_events", JsonArray(events)) }
+        }
+
+        internal fun parseIngestReceipt(text: String, batch: List<ListenUpload>): IngestReceipt {
+            val receipt = defaultJson.decodeFromString<IngestReceipt>(text)
+            val results = receipt.results
+            require(receipt.received == batch.size && results.size == batch.size)
+            results.forEachIndexed { index, result ->
+                require(result.position == index && result.id == batch[index].draft.id)
+                when (result.status) {
+                    "inserted" -> require(result.remoteId == result.id && !result.retryable)
+                    "duplicate" -> require(!result.retryable && UUID.fromString(result.remoteId).toString() == result.remoteId)
+                    "rejected" -> require(result.remoteId == null && !result.reason.isNullOrBlank())
+                    else -> error("Unknown listen receipt status")
+                }
+            }
+            require(results.count { it.status == "inserted" } == receipt.inserted)
+            require(results.count { it.status == "duplicate" } == receipt.duplicates)
+            require(results.count { it.status == "rejected" } == receipt.rejected)
+            return receipt
         }
 
         fun newEventId(): String = UUID.randomUUID().toString()

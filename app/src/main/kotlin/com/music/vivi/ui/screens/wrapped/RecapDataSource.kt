@@ -183,13 +183,20 @@ class RoomRecapDataSource(private val databaseDao: DatabaseDao) : RecapDataSourc
 }
 
 /** Recap numbers computed by the `stats_*` RPCs of the MIMUSIC cloud. Throws when unavailable. */
-class CloudRecapDataSource(private val cloud: MimusicCloud) : RecapDataSource {
+class CloudRecapDataSource(private val cloud: MimusicCloud, private val device: String? = null, private val exclude: Boolean = false) : RecapDataSource {
 
     override suspend fun summary(period: RecapPeriod, hideVideos: Boolean, detailed: Boolean): RecapSummary {
         val range = period.cloudRange()
-        val obj = cloud.statsSummary(range.from, range.to, range.tz, hideVideos)
+        val obj = cloud.statsSummary(range.from, range.to, range.tz, hideVideos, device)
             ?: throw IOException("stats_summary unavailable")
-        return mapCloudSummary(obj)
+        require(listOf("total_ms", "plays", "unique_songs", "unique_artists", "unique_albums").all {
+            (obj[it] as? JsonPrimitive)?.longOrNull != null
+        })
+        require(listOf("daily", "hourly", "by_device").all { obj[it] is JsonArray })
+        return mapCloudSummary(obj).also { summary ->
+            require(summary.daily.sumOf { it.second } == summary.totalPlayTimeMs)
+            require(summary.hourly.sumOf { it.second } == summary.totalPlayTimeMs)
+        }
     }
 
     override suspend fun top(
@@ -221,11 +228,11 @@ class CloudRecapDataSource(private val cloud: MimusicCloud) : RecapDataSource {
             useDeviceRpc = useDeviceRpc,
             deviceLabel = deviceLabel,
         ) ?: throw IOException("stats_top unavailable")
-        return mapCloudTop(array)
+        return mapCloudTop(array).also { require(it.size == array.size) }
     }
 
     override suspend fun bounds(): RecapBounds? {
-        val obj = cloud.statsBounds() ?: return null
+        val obj = cloud.statsBounds(device, exclude) ?: return null
         return RecapBounds(
             firstAtMs = obj.string("first_at")?.let(::parseInstantMillis),
             lastAtMs = obj.string("last_at")?.let(::parseInstantMillis),

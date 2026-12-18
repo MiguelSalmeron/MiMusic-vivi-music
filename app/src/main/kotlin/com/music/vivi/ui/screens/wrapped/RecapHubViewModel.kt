@@ -122,13 +122,12 @@ class RecapHubViewModel @Inject constructor(
                 }.generation
                 val now = LocalDateTime.now()
                 val locale = Locale.getDefault()
-                val roomFirst = if (count > 0) databaseDao.firstEvent().first()?.event?.timestamp else null
                 val cloudFirst = if (cloudRecaps) {
-                    recapSelector.bounds()?.firstAtMs?.let { ms ->
+                    recapSelector.bounds(hideVideos)?.firstAtMs?.let { ms ->
                         Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDateTime()
                     }
                 } else null
-                val firstPlayedAt = listOfNotNull(roomFirst, cloudFirst).minOrNull()
+                val firstPlayedAt = cloudFirst ?: if (count > 0) databaseDao.firstEvent().first()?.event?.timestamp else null
                 val candidates = firstPlayedAt?.let { start ->
                     RecapPeriods.closedCandidates(now, locale)
                         .filter { it.endExclusive.isAfter(start) }
@@ -230,8 +229,9 @@ class RecapHubViewModel @Inject constructor(
         try {
             val artwork = withContext(Dispatchers.IO) {
                 coroutineScope {
+                    val source = recapSelector.select(period, cache.hideVideos).source
                     val songs = async {
-                        recapSelector.top(
+                        source.top(
                             kind = RecapTopKind.SONG,
                             period = period,
                             limit = 2,
@@ -240,7 +240,7 @@ class RecapHubViewModel @Inject constructor(
                         )
                     }
                     val topArtist = async {
-                        recapSelector.top(
+                        source.top(
                             kind = RecapTopKind.ARTIST,
                             period = period,
                             limit = 1,

@@ -73,6 +73,7 @@ fun AutoBackupSettings(
     viewModel: BackupRestoreViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
+    RestorePreflight(viewModel)
 
     val (autoBackupEnabled, onAutoBackupEnabledChange) = rememberPreference(
         AutoBackupEnabledKey,

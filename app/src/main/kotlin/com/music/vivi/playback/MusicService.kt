@@ -14,7 +14,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.database.SQLException
+import com.music.vivi.mimusic.MimusicSync
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.audiofx.AudioEffect
@@ -1257,7 +1257,7 @@ class MusicService :
                 // Use cached preferences instead of runBlocking
                 setOffloadEnabled(if (cachedCrossfadeEnabled) false else cachedAudioOffload)
                 skipSilenceEnabled = cachedSkipSilence
-                addAnalyticsListener(PlaybackStatsListener(false, this@MusicService))
+                addAnalyticsListener(PlaybackStatsListener(true, this@MusicService))
 
                 // Cleanup handled manually in onDestroy/release
             }
@@ -2289,7 +2289,7 @@ class MusicService :
                     )
                     Timber.tag(TAG).d("[Prefetch] Cached stream URL for $nextMediaId (expires in ${playbackData.streamExpiresInSeconds}s)")
 
-                    playbackData.format?.let { format ->
+                    playbackData.format.let { format ->
                         val loudnessDb = playbackData.audioConfig?.loudnessDb
                         val perceptualLoudnessDb = playbackData.audioConfig?.perceptualLoudnessDb
                         database.query {
@@ -3347,12 +3347,22 @@ class MusicService :
             val playlistKey = meta?.playlistKey
             val playlistName = meta?.playlistName
             val playlistThumb = meta?.playlistThumbnailUrl
-            // One wall-clock instant for Room event + cloud listened_at (same natural key).
-            val ts = LocalDateTime.now()
-            val listenedAtMs = com.music.vivi.mimusic.MimusicTime.roomWallClockToUtcMillis(ts)
-
-            database.query {
-                incrementTotalPlayTime(mediaItem.mediaId, playbackStats.totalPlayTimeMs)
+            val start = playbackStats.playbackStateHistory.firstOrNull {
+                it.playbackState == PlaybackStats.PLAYBACK_STATE_PLAYING
+            }?.eventTime?.realtimeMs
+            val played = playbackStats.totalPlayTimeMs
+            val elapsed = SystemClock.elapsedRealtime()
+            val startedMs = System.currentTimeMillis() - (start?.let { elapsed - it } ?: played).coerceAtLeast(0)
+            val ts = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(startedMs), java.time.ZoneId.systemDefault())
+            val cloud = MimusicSync.cloud(this)
+            val event = Event(
+                songId = mediaItem.mediaId, timestamp = ts, playTime = played, playlistKey = playlistKey,
+                ownerUserId = cloud.playbackOwner(startedMs), originDeviceId = cloud.deviceId(),
+                originDeviceLabel = "phone", isLegacy = false, listenedAtUtcMs = startedMs,
+            )
+            if (played > 0) MimusicSync.capture(this) {
+                if (meta != null && meta.id == event.songId) insert(meta)
+                else insert(com.music.vivi.db.entities.SongEntity(event.songId, mediaItem.mediaMetadata.title?.toString().orEmpty()))
                 if (playlistKey != null) {
                     val fallbackName = playlistName?.takeIf { it.isNotBlank() } ?: "Playlist"
                     insertOrUpdatePlaylistOrigin(
@@ -3366,28 +3376,9 @@ class MusicService :
                         )
                     )
                 }
-                try {
-                    insert(
-                        Event(
-                            songId = mediaItem.mediaId,
-                            timestamp = ts,
-                            playTime = playbackStats.totalPlayTimeMs,
-                            playlistKey = playlistKey,
-                        ),
-                    )
-                } catch (_: SQLException) {
-                }
+                insertListen(event)
+                incrementTotalPlayTime(event.songId, played)
             }
-            // MIMUSIC cloud: Room stays local; also enqueue/send to Supabase when signed in.
-            com.music.vivi.mimusic.MimusicSync.onListenCounted(
-                this@MusicService,
-                videoId = mediaItem.mediaId,
-                title = mediaItem.mediaMetadata.title?.toString().orEmpty(),
-                artist = mediaItem.mediaMetadata.artist?.toString().orEmpty(),
-                playedMs = playbackStats.totalPlayTimeMs,
-                playlistKey = playlistKey,
-                listenedAtMs = listenedAtMs,
-            )
         }
 
         if (playbackStats.totalPlayTimeMs >= historyDurationMs) {

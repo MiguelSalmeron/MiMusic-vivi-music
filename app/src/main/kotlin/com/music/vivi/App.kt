@@ -77,6 +77,13 @@ import javax.inject.Inject
 @HiltAndroidApp
 @OptIn(DelicateCoilApi::class)
 class App : Application(), SingletonImageLoader.Factory {
+    override fun attachBaseContext(base: Context) {
+        if (android.os.Build.VERSION.SDK_INT < 28 || Application.getProcessName() == base.packageName) {
+            com.music.vivi.utils.RestoreCoordinator.recoverBeforeOpen(base)
+        }
+        super.attachBaseContext(base)
+    }
+
 
     @Volatile
     private var maxImageCacheSize: Int = 512
@@ -100,6 +107,11 @@ class App : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         context = this
+        if (android.os.Build.VERSION.SDK_INT < 28 || Application.getProcessName() == packageName) {
+            applicationScope.launch(Dispatchers.IO) {
+                com.music.vivi.mimusic.MimusicListenSyncWorker.initialize(this@App)
+            }
+        }
 
         // Wire single shared OkHttpClient across modules before initializeSettings() creates clients
         val sharedHttp = SharedNetwork.baseClient

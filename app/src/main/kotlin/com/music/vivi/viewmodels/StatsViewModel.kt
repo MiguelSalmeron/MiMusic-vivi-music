@@ -6,15 +6,15 @@
 package com.music.vivi.viewmodels
 
 import android.content.Context
+import com.music.vivi.mimusic.MimusicSync
+import com.music.vivi.ui.screens.wrapped.RecapTopKind
+import com.music.vivi.ui.screens.wrapped.closedForStats
 import com.music.vivi.constants.CloudRecapsKey
 import com.music.vivi.ui.screens.stats.DeviceStatsState
-import com.music.vivi.ui.screens.stats.deviceRankings
-import com.music.vivi.ui.screens.wrapped.CloudRecapDataSource
 import com.music.vivi.ui.screens.wrapped.SelectingRecapDataSource
 import com.music.vivi.ui.screens.wrapped.toWallClockLocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.music.innertube.YouTube
@@ -143,45 +143,53 @@ constructor(
         return Pair(fromTimeStamp, toTimeStamp)
     }
 
+    val deviceFilter = MutableStateFlow<String?>(null)
+    val pending = MimusicSync.recapCacheVersion.flatMapLatest {
+        database.listenInventory(MimusicSync.cloud(context).accountId()).map { it.pending }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
     val deviceStats = combine(
-        selectedOption,
-        indexChips,
-        context.dataStore.data.map { (it[CloudRecapsKey] ?: false) to (it[HideVideoSongsKey] ?: false) }
-            .distinctUntilChanged(),
-    ) { option, index, settings -> Triple(option, index, settings) }
-        .flatMapLatest { (option, index, settings) ->
-            flow<DeviceStatsState> {
-                val (enabled, hideVideos) = settings
-                if (!enabled) {
-                    emit(DeviceStatsState.Local)
-                    return@flow
-                }
-                emit(DeviceStatsState.Loading)
+        selectedOption, indexChips, deviceFilter, MimusicSync.recapCacheVersion,
+        context.dataStore.data.map { (it[CloudRecapsKey] ?: false) to (it[HideVideoSongsKey] ?: false) }.distinctUntilChanged(),
+    ) { option, index, device, _, settings ->
+        flow<DeviceStatsState> {
+            if (!settings.first || MimusicSync.cloud(context).accountId() == null) {
+                emit(DeviceStatsState.Local)
+                return@flow
+            }
+            val repo = checkNotNull(recapSelector.repository)
+            fun periodNow(): RecapPeriod {
                 val (from, to) = getPeriodRange(option, index)
-                val period = RecapPeriod.AllTime(
-                    from.toWallClockLocalDateTime().toLocalDate().atStartOfDay(),
-                    (to + 1).toWallClockLocalDateTime(),
-                )
-                val selection = recapSelector.select(period, hideVideos, useCache = false)
-                val source = selection.source as? CloudRecapDataSource
-                if (source == null) {
-                    emit(DeviceStatsState.Fallback)
-                    return@flow
+                val start = from.toWallClockLocalDateTime().toLocalDate().atStartOfDay()
+                val end = when (option) {
+                    OptionStats.WEEKS -> start.plusWeeks(1)
+                    OptionStats.MONTHS -> start.plusMonths(1)
+                    OptionStats.YEARS -> start.plusYears(1)
+                    OptionStats.CONTINUOUS -> (to + 1).toWallClockLocalDateTime()
                 }
-                val rankings = withTimeoutOrNull(15_000L) {
-                    deviceRankings(
-                        selection.summary,
-                        remote = { kind, label ->
-                            source.fetchTop(kind, period, 20, 0, hideVideos, useDeviceRpc = true, deviceLabel = label)
-                        },
-                        legacy = { kind, offset -> source.top(kind, period, 100, offset, hideVideos) },
-                    )
-                }
-                emit(if (rankings == null) DeviceStatsState.Fallback else DeviceStatsState.Ready(selection.summary, rankings))
-            }.catch { emit(DeviceStatsState.Fallback) }
-        }
-        .flowOn(Dispatchers.IO)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), DeviceStatsState.Local)
+                return RecapPeriod.AllTime(start, end)
+            }
+            var period = periodNow()
+            val cached = repo.snapshot(period, settings.second, device, cachedOnly = true)
+            if (cached != null) emit(DeviceStatsState.Ready(cached.summary, cached,
+                !cached.fresh(System.currentTimeMillis(), period.closedForStats())))
+            else emit(DeviceStatsState.Loading)
+            while (true) {
+                val data = repo.snapshot(period, settings.second, device)
+                emit(if (data == null) DeviceStatsState.Fallback else DeviceStatsState.Ready(data.summary, data,
+                    !data.fresh(System.currentTimeMillis(), period.closedForStats())))
+                val remaining = if (data == null) 60000L else
+                    (data.saved + 300000L - System.currentTimeMillis()).coerceIn(30000L, 300000L)
+                kotlinx.coroutines.delay(if (period.closedForStats()) 300000L else remaining)
+                period = periodNow()
+            }
+        }.catch { emit(DeviceStatsState.Fallback) }
+    }.flatMapLatest { it }.flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000, 0), DeviceStatsState.Loading)
+
+    private fun <T> Flow<T>.localOnly(empty: T): Flow<T> = deviceStats.flatMapLatest {
+        if (it == DeviceStatsState.Local || it == DeviceStatsState.Fallback) this@localOnly else flowOf(empty)
+    }
 
     val totalPlayTime =
         combine(
@@ -192,11 +200,19 @@ constructor(
                 val (fromTimeStamp, toTimeStamp) = getPeriodRange(selection, t)
                 database.getTotalPlayTimeInRange(fromTimeStamp, toTimeStamp)
             }.map { it ?: 0L }
-            .stateIn(viewModelScope, SharingStarted.Lazily, 0L)
+            .localOnly(0L).stateIn(viewModelScope, SharingStarted.Lazily, 0L)
 
-    val allTimePlayTime = database.getTotalPlayTimeInRange(0, Long.MAX_VALUE)
-        .map { it ?: 0L }
-        .stateIn(viewModelScope, SharingStarted.Lazily, 0L)
+    val allTimePlayTime = deviceStats.flatMapLatest { state ->
+        when (state) {
+            is DeviceStatsState.Ready -> flow {
+                val key = state.snapshot.key
+                emit(recapSelector.repository?.snapshot(RecapPeriod.AllTime(null, LocalDateTime.now()),
+                    key.exclude, key.device)?.summary?.totalPlayTimeMs ?: 0L)
+            }
+            DeviceStatsState.Loading -> flowOf(0L)
+            else -> database.getTotalPlayTimeInRange(0, Long.MAX_VALUE).map { it ?: 0L }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000, 0), 0L)
 
     val uniqueSongsCount =
         combine(
@@ -206,7 +222,7 @@ constructor(
             .flatMapLatest { (selection, t) ->
                 val (fromTimeStamp, toTimeStamp) = getPeriodRange(selection, t)
                 database.getUniqueSongCountInRange(fromTimeStamp, toTimeStamp)
-            }.stateIn(viewModelScope, SharingStarted.Lazily, 0)
+            }.localOnly(0).stateIn(viewModelScope, SharingStarted.Lazily, 0)
 
     val uniqueArtistsCount =
         combine(
@@ -216,7 +232,7 @@ constructor(
             .flatMapLatest { (selection, t) ->
                 val (fromTimeStamp, toTimeStamp) = getPeriodRange(selection, t)
                 database.getUniqueArtistCountInRange(fromTimeStamp, toTimeStamp)
-            }.stateIn(viewModelScope, SharingStarted.Lazily, 0)
+            }.localOnly(0).stateIn(viewModelScope, SharingStarted.Lazily, 0)
 
     val uniqueAlbumsCount =
         combine(
@@ -226,16 +242,16 @@ constructor(
             .flatMapLatest { (selection, t) ->
                 val (fromTimeStamp, toTimeStamp) = getPeriodRange(selection, t)
                 database.getUniqueAlbumCountInRange(fromTimeStamp, toTimeStamp)
-            }.stateIn(viewModelScope, SharingStarted.Lazily, 0)
+            }.localOnly(0).stateIn(viewModelScope, SharingStarted.Lazily, 0)
 
     val allTimeSongsCount = database.getUniqueSongCountInRange(0, Long.MAX_VALUE)
-        .stateIn(viewModelScope, SharingStarted.Lazily, 0)
+        .localOnly(0).stateIn(viewModelScope, SharingStarted.Lazily, 0)
 
     val allTimeArtistsCount = database.getUniqueArtistCountInRange(0, Long.MAX_VALUE)
-        .stateIn(viewModelScope, SharingStarted.Lazily, 0)
+        .localOnly(0).stateIn(viewModelScope, SharingStarted.Lazily, 0)
 
     val allTimeAlbumsCount = database.getUniqueAlbumCountInRange(0, Long.MAX_VALUE)
-        .stateIn(viewModelScope, SharingStarted.Lazily, 0)
+        .localOnly(0).stateIn(viewModelScope, SharingStarted.Lazily, 0)
 
     val mostPlayedSongsStats =
         combine(
@@ -253,7 +269,7 @@ constructor(
                     ).map { songs ->
                         if (hideVideoSongs) songs.filter { !it.isVideo } else songs
                     }
-            }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+            }.localOnly(emptyList()).stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     val mostPlayedSongs =
         combine(
@@ -271,7 +287,7 @@ constructor(
                     ).map { songs ->
                         if (hideVideoSongs) songs.filter { !it.song.isVideo } else songs
                     }
-            }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+            }.localOnly(emptyList()).stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     val mostPlayedArtists =
         combine(
@@ -289,7 +305,7 @@ constructor(
                         // Local artists are part of the stats too.
                         artists
                     }
-            }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+            }.localOnly(emptyList()).stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     val mostPlayedAlbums =
         combine(
@@ -303,7 +319,7 @@ constructor(
                     limit = -1,
                     toTimeStamp = toTimeStamp,
                 )
-            }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+            }.localOnly(emptyList()).stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     private fun exclusiveEnd(toTimeStamp: Long): Long =
         if (toTimeStamp == Long.MAX_VALUE) Long.MAX_VALUE else toTimeStamp + 1L
@@ -321,7 +337,7 @@ constructor(
                     toTimeStamp = exclusiveEnd(toTimeStamp),
                     excludeVideos = hideVideos,
                 )
-            }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+            }.localOnly(emptyList()).stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     private val dailyPlayTime: StateFlow<List<PlayTimeByDay>> =
         combine(
@@ -336,9 +352,9 @@ constructor(
                     toTimeStamp = exclusiveEnd(toTimeStamp),
                     excludeVideos = hideVideos,
                 )
-            }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+            }.localOnly(emptyList()).stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
-    val listenerProfileState: StateFlow<StatsListenerProfileUi?> =
+    private val localProfile: StateFlow<StatsListenerProfileUi?> =
         combine(
             combine(totalPlayTime, hourlyPlayTime, dailyPlayTime) { total, hourly, daily ->
                 Triple(total, hourly, daily)
@@ -385,6 +401,25 @@ constructor(
                 uniqueArtists = rankSnapshot.uniqueArtists,
             )
         }.stateIn(viewModelScope, SharingStarted.Lazily, null)
+
+    val listenerProfileState: StateFlow<StatsListenerProfileUi?> = deviceStats.flatMapLatest { state ->
+        if (state !is DeviceStatsState.Ready) return@flatMapLatest localProfile
+        val summary = state.summary
+        val rows = state.snapshot.rankings
+        val hourly = summary.hourly.map { PlayTimeByHour(it.first, it.second) }
+        val day = bestMusicalDay(summary.daily.map { PlayTimeByDay(it.first, it.second) })
+        val song = rows[RecapTopKind.SONG]?.firstOrNull()
+        val profile = computeListenerProfile(ListenerProfileStats(
+            totalPlayTime = summary.totalPlayTimeMs,
+            lateNightPlayTime = hourly.filter { it.hour in 0..5 }.sumOf { it.playTime },
+            topAlbumTime = rows[RecapTopKind.ALBUM]?.firstOrNull()?.playMs ?: 0L,
+            topArtistTime = rows[RecapTopKind.ARTIST]?.firstOrNull()?.playMs ?: 0L,
+            topSongTime = song?.playMs ?: 0L, topSongPlays = song?.plays ?: 0,
+            uniqueSongCount = summary.uniqueSongs, uniqueArtistCount = summary.uniqueArtists, totalPlays = summary.plays,
+        ))
+        flowOf(profile?.let { StatsListenerProfileUi(it, computePeakWindow(hourly, summary.totalPlayTimeMs),
+            day?.first, day?.second ?: 0L, summary.uniqueSongs, summary.uniqueArtists) })
+    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     private data class ListenerRankSnapshot(
         val songs: List<com.music.vivi.db.entities.SongWithStats>,
@@ -475,7 +510,7 @@ constructor(
             }.flatMapLatest { it }
             .onStart { emit(PlaylistRankingState()) }
             .catch { emit(PlaylistRankingState(loading = false, failed = true, query = playlistContext.first())) }
-        }.stateIn(viewModelScope, SharingStarted.Lazily, PlaylistRankingState())
+        }.localOnly(PlaylistRankingState(loading = false)).stateIn(viewModelScope, SharingStarted.Lazily, PlaylistRankingState())
 
     private val playlistCandidatesFlow: Flow<List<PlaylistCandidate>> =
         combine(
@@ -544,7 +579,7 @@ constructor(
             }.flatMapLatest { it }
             .onStart { emit(PlaylistRankingState()) }
             .catch { emit(PlaylistRankingState(loading = false, failed = true, query = playlistContext.first())) }
-        }.stateIn(viewModelScope, SharingStarted.Lazily, PlaylistRankingState())
+        }.localOnly(PlaylistRankingState(loading = false)).stateIn(viewModelScope, SharingStarted.Lazily, PlaylistRankingState())
 
     val effectivePlaylistMode: StateFlow<PlaylistStatsMode> =
         combine(selectedPlaylistMode, automaticPlaylistMode, playlistContext) { selected, automatic, query ->
@@ -562,7 +597,7 @@ constructor(
                 val chosen = if ((selected ?: initial) == PlaylistStatsMode.ESTIMATED) estimated else real
                 if (chosen.query == query) chosen else PlaylistRankingState(query = query)
             }
-        }.stateIn(viewModelScope, SharingStarted.Lazily, PlaylistRankingState())
+        }.localOnly(PlaylistRankingState(loading = false)).stateIn(viewModelScope, SharingStarted.Lazily, PlaylistRankingState())
 
     val mostPlayedPlaylists = playlistRankingState.map { it.items }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -648,12 +683,9 @@ constructor(
         }.flatMapLatest { (period, hideVideos) ->
             if (period == null) return@flatMapLatest flowOf(null)
 
-            database.periodStats(
-                fromTimeStamp = period.fromMillis,
-                toTimeStamp = period.toExclusiveMillis,
-                excludeVideos = hideVideos,
-            ).distinctUntilChanged().map { stats ->
-                val minutes = stats.totalPlayTime / 60_000L
+            MimusicSync.recapCacheVersion.map { recapSelector.select(period, hideVideos) }.map { selected ->
+                val stats = selected.summary
+                val minutes = stats.totalPlayTimeMs / 60_000L
                 if (!period.isEligible(minutes, stats.uniqueSongs)) return@map null
 
                 RecapCardUiState(
@@ -671,7 +703,7 @@ constructor(
                     songsCount = stats.uniqueSongs,
                     targetSongs = period.minSongs,
                     readStatus = RecapReadState.NEW,
-                    thumbnailUrl = topSongThumbnail(period, hideVideos),
+                    thumbnailUrl = selected.source.top(RecapTopKind.SONG, period, 1, 0, hideVideos).firstOrNull()?.thumbnailUrl,
                 )
             }.combine(database.recapRecord(period.key)) { card, record ->
                 card?.copy(readStatus = record.readState(period))
@@ -682,20 +714,15 @@ constructor(
                 }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), null)
 
-    private suspend fun topSongThumbnail(period: RecapPeriod, hideVideos: Boolean): String? =
-        database.mostPlayedSongsStats(
-            fromTimeStamp = period.fromMillis - 1,
-            limit = 1,
-            toTimeStamp = period.toInclusiveMillis,
-            excludeVideos = hideVideos,
-        ).first()
-            .firstOrNull()
-            ?.thumbnailUrl
-
-    val firstEvent =
-        database
-            .firstEvent()
-            .stateIn(viewModelScope, SharingStarted.Lazily, null)
+    val firstEvent = deviceStats.flatMapLatest { state ->
+        when (state) {
+            is DeviceStatsState.Ready -> flowOf(state.snapshot.bounds.firstAtMs?.let {
+                java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
+            })
+            DeviceStatsState.Loading -> flowOf(null)
+            else -> database.firstEvent().map { it?.event?.timestamp }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     init {
         viewModelScope.launch {
