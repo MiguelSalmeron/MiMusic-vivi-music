@@ -9,34 +9,30 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
+import com.music.vivi.utils.BackupIntegrity
+import com.music.vivi.utils.RestoreCoordinator
+import com.music.vivi.mimusic.MimusicListenSyncWorker
 import androidx.lifecycle.ViewModel
 import com.music.vivi.MainActivity
 import com.music.vivi.R
-import com.music.vivi.db.InternalDatabase
 import com.music.vivi.db.MusicDatabase
 import com.music.vivi.db.entities.ArtistEntity
 import com.music.vivi.db.entities.Song
 import com.music.vivi.db.entities.SongEntity
 import com.music.vivi.extensions.div
-import com.music.vivi.extensions.tryOrNull
-import com.music.vivi.extensions.zipInputStream
-import com.music.vivi.extensions.zipOutputStream
-import com.music.vivi.artwork.ArtworkBackup
-import com.music.vivi.mimusic.MimusicCloud
 import com.music.vivi.mimusic.MimusicListenBackfill
 import com.music.vivi.mimusic.MimusicPresence
 import com.music.vivi.mimusic.MimusicSync
 import com.music.vivi.playback.MusicService
-import com.music.vivi.playback.MusicService.Companion.PERSISTENT_QUEUE_FILE
 import com.music.vivi.utils.reportException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import timber.log.Timber
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.util.zip.ZipEntry
 import javax.inject.Inject
 import kotlin.system.exitProcess
 
@@ -57,126 +53,71 @@ data class ConvertedSongLog(
 class BackupRestoreViewModel @Inject constructor(
     val database: MusicDatabase,
 ) : ViewModel() {
-    fun backup(context: Context, uri: Uri) {
-        runCatching {
-            context.applicationContext.contentResolver.openOutputStream(uri)?.use {
-                it.buffered().zipOutputStream().use { outputStream ->
-                    (context.filesDir / "datastore" / SETTINGS_FILENAME).inputStream().buffered()
-                        .use { inputStream ->
-                            outputStream.putNextEntry(ZipEntry(SETTINGS_FILENAME))
-                            inputStream.copyTo(outputStream)
-                        }
-                    runBlocking(Dispatchers.IO) {
-                        database.checkpoint()
+    fun backup(context: Context, uri: Uri) = viewModelScope.launch {
+        val result = runCatching {
+            withContext(Dispatchers.IO) {
+                val tmp = File.createTempFile("manual-", ".backup", context.cacheDir)
+                try {
+                    BackupIntegrity.export(context, database, tmp)
+                    checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { output ->
+                        tmp.inputStream().use { it.copyTo(output) }
                     }
-                    FileInputStream(database.openHelper.writableDatabase.path).use { inputStream ->
-                        outputStream.putNextEntry(ZipEntry(InternalDatabase.DB_NAME))
-                        inputStream.copyTo(outputStream)
-                    }
-                    ArtworkBackup.write(context, outputStream)
+                } finally {
+                    tmp.delete()
                 }
             }
-        }.onSuccess {
-            Toast.makeText(context, R.string.backup_create_success, Toast.LENGTH_SHORT).show()
-        }.onFailure {
-            reportException(it)
-            Toast.makeText(context, R.string.backup_create_failed, Toast.LENGTH_SHORT).show()
         }
+        result.exceptionOrNull()?.let { reportException(it) }
+        Toast.makeText(context, if (result.isSuccess) R.string.backup_create_success else R.string.backup_create_failed, Toast.LENGTH_SHORT).show()
     }
 
-    fun restore(context: Context, uri: Uri) {
-        val inputStream = try {
-            context.contentResolver.openInputStream(uri)
-        } catch (e: Exception) {
-            null
-        }
-        if (inputStream == null) {
-            Timber.tag("RESTORE").e("Could not open input stream for uri: $uri")
-            Toast.makeText(context, R.string.restore_failed, Toast.LENGTH_SHORT).show()
-            return
-        }
-        restoreFromInputStream(context, inputStream)
-    }
+    data class Request(val uri: Uri? = null, val file: File? = null)
+    val requestedRestore = kotlinx.coroutines.flow.MutableStateFlow<Request?>(null)
+    private var restoring = false
 
-    fun restoreFromFile(context: Context, file: java.io.File) {
-        val inputStream = try {
-            java.io.FileInputStream(file)
-        } catch (e: Exception) {
-            null
-        }
-        if (inputStream == null) {
-            Timber.tag("RESTORE").e("Could not open input stream for file: ${file.absolutePath}")
-            Toast.makeText(context, R.string.restore_failed, Toast.LENGTH_SHORT).show()
-            return
-        }
-        restoreFromInputStream(context, inputStream)
-    }
+    fun restore(context: Context, uri: Uri) { requestedRestore.value = Request(uri = uri) }
+    fun restoreFromFile(context: Context, file: File) { requestedRestore.value = Request(file = file) }
 
-    private fun restoreFromInputStream(context: Context, raw: java.io.InputStream) {
-        runCatching {
-            // Stop playback and background Room/sync writers BEFORE touching Room DB or DataStore
-            // so no active connection writes to SQLite or leaves stale WAL/SHM frames behind.
-            MimusicListenBackfill.stop()
-            MimusicSync.stopSessionTicker()
-            MimusicPresence.stopRealtime()
-            MimusicPresence.setPauseHandler(null)
-            context.stopService(Intent(context, MusicService::class.java))
-
-            raw.use {
-                it.zipInputStream().use { inputStream ->
-                    var entry = tryOrNull { inputStream.nextEntry } // prevent ZipException
-                    var foundAny = false
-                    while (entry != null) {
-                        Timber.tag("RESTORE").i("Found zip entry: ${entry.name}")
-                        when (entry.name) {
-                            SETTINGS_FILENAME -> {
-                                Timber.tag("RESTORE").i("Restoring settings to datastore")
-                                foundAny = true
-                                (context.filesDir / "datastore" / SETTINGS_FILENAME).outputStream()
-                                    .use { outputStream ->
-                                        inputStream.copyTo(outputStream)
-                                    }
-                            }
-                            InternalDatabase.DB_NAME -> {
-                                Timber.tag("RESTORE").i("Restoring DB (entry = ${entry.name})")
-                                foundAny = true
-                                // Capture path before closing DB to avoid reopening race.
-                                val dbPath = database.openHelper.writableDatabase.path
-                                    ?: context.getDatabasePath(InternalDatabase.DB_NAME).path
-                                runBlocking(Dispatchers.IO) { database.checkpoint() }
-                                database.close()
-                                // Remove stale WAL/SHM/journal sidecars BEFORE overwriting song.db so
-                                // SQLite never replays old frames onto the restored database.
-                                deleteSqliteSidecars(File(dbPath))
-                                Timber.tag("RESTORE").i("Overwriting DB at path: $dbPath")
-                                FileOutputStream(dbPath).use { outputStream ->
-                                    inputStream.copyTo(outputStream)
-                                    outputStream.flush()
-                                    runCatching { outputStream.fd.sync() }
-                                }
-                                Timber.tag("RESTORE").i("DB overwrite complete")
-                            }
-                            else -> if (!ArtworkBackup.restore(context, entry.name, inputStream)) {
-                                Timber.tag("RESTORE").i("Skipping unexpected entry: ${entry.name}")
-                            }
+    fun confirmRestore(context: Context, request: Request, count: Long, duration: Long, stop: () -> Unit) {
+        if (restoring) return
+        restoring = true
+        requestedRestore.value = null
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val stage = java.nio.file.Files.createTempDirectory(context.noBackupFilesDir.toPath(), "staging-").toFile()
+                    try {
+                        val input = request.file?.inputStream() ?: context.contentResolver.openInputStream(checkNotNull(request.uri))
+                        checkNotNull(input).use { BackupIntegrity.stage(context, it, stage) }
+                        withContext(Dispatchers.Main) {
+                            stop()
+                            MimusicSync.stopSessionTicker()
+                            MimusicPresence.stopRealtime()
+                            MimusicPresence.setPauseHandler(null)
+                            context.stopService(Intent(context, MusicService::class.java))
                         }
-                        entry = tryOrNull { inputStream.nextEntry } // prevent ZipException
-                    }
-                    if (!foundAny) {
-                        Timber.tag("RESTORE").w("No expected entries found in archive")
+                        MimusicListenSyncWorker.suspendForRestore(context)
+                        MimusicSync.awaitCaptures()
+                        val now = database.listenInventory(null).first()
+                        check(now.atRisk == count && now.riskMs == duration)
+                        val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                        val restart = android.app.PendingIntent.getActivity(context, 87, intent,
+                            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_CANCEL_CURRENT)
+                        val alarm = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+                        alarm.set(android.app.AlarmManager.RTC, System.currentTimeMillis() + 1000L, restart)
+                        RestoreCoordinator.publish(context, stage)
+                        try { database.close() } finally { exitProcess(0) }
+                    } finally {
+                        stage.deleteRecursively()
                     }
                 }
+            } catch (e: Exception) {
+                restoring = false
+                MimusicListenSyncWorker.restoring = false
+                MimusicListenSyncWorker.enqueue(context)
+                reportException(e)
+                Toast.makeText(context, R.string.restore_failed, Toast.LENGTH_LONG).show()
             }
-
-            context.filesDir.resolve(PERSISTENT_QUEUE_FILE).delete()
-            context.filesDir.resolve(MimusicCloud.OUTBOX).delete()
-            context.filesDir.resolve("${MimusicCloud.OUTBOX}.tmp").delete()
-            context.startActivity(Intent(context, MainActivity::class.java))
-            exitProcess(0)
-        }.onFailure {
-            reportException(it)
-            Timber.tag("RESTORE").e(it, "Restore failed")
-            Toast.makeText(context, R.string.restore_failed, Toast.LENGTH_SHORT).show()
         }
     }
 

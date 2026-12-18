@@ -5,6 +5,9 @@
 
 package com.music.vivi.ui.screens
 
+import com.music.vivi.ui.screens.wrapped.RecapTopKind
+import com.music.vivi.ui.screens.stats.DeviceRanking
+
 import android.text.format.DateFormat
 import com.music.vivi.ui.screens.stats.percent
 import com.music.vivi.ui.screens.stats.DeviceStatsState
@@ -141,7 +144,6 @@ fun StatsScreen(
     val currentDate = remember { LocalDateTime.now() }
 
     val localTotalPlayTime by viewModel.totalPlayTime.collectAsStateWithLifecycle()
-    val allTimePlayTime by viewModel.allTimePlayTime.collectAsStateWithLifecycle()
     val localUniqueSongsCount by viewModel.uniqueSongsCount.collectAsStateWithLifecycle()
     val localUniqueArtistsCount by viewModel.uniqueArtistsCount.collectAsStateWithLifecycle()
     val localUniqueAlbumsCount by viewModel.uniqueAlbumsCount.collectAsStateWithLifecycle()
@@ -169,7 +171,7 @@ fun StatsScreen(
     val weeklyDates =
         if (firstEvent != null) {
             generateSequence(currentWeekStart) { it.minusWeeks(1) }
-                .takeWhile { !it.plusWeeks(1).atStartOfDay().isBefore(firstEvent?.event?.timestamp) }
+                .takeWhile { !it.plusWeeks(1).atStartOfDay().isBefore(firstEvent) }
                 .mapIndexed { index, date ->
                     val endDate = date.plusWeeks(1).minusDays(1)
                     val formatter = DateTimeFormatter.ofPattern("d MMM")
@@ -192,7 +194,7 @@ fun StatsScreen(
     val monthlyDates =
         if (firstEvent != null) {
             generateSequence(currentDate.toLocalDate().withDayOfMonth(1)) { it.minusMonths(1) }
-                .takeWhile { !it.plusMonths(1).atStartOfDay().isBefore(firstEvent?.event?.timestamp) }
+                .takeWhile { !it.plusMonths(1).atStartOfDay().isBefore(firstEvent) }
                 .mapIndexed { index, date ->
                     val name = date.month.getDisplayName(TextStyle.FULL, Locale.getDefault())
                     val capitalized = name.replaceFirstChar { it.titlecase(Locale.getDefault()) }
@@ -210,7 +212,7 @@ fun StatsScreen(
     val yearlyDates =
         if (firstEvent != null) {
             generateSequence(currentDate.toLocalDate().withDayOfYear(1)) { it.minusYears(1) }
-                .takeWhile { !it.plusYears(1).atStartOfDay().isBefore(firstEvent?.event?.timestamp) }
+                .takeWhile { !it.plusYears(1).atStartOfDay().isBefore(firstEvent) }
                 .mapIndexed { index, date ->
                     Pair(index, "${date.year}")
                 }.toList()
@@ -238,13 +240,14 @@ fun StatsScreen(
     }
     val deviceStats by viewModel.deviceStats.collectAsStateWithLifecycle()
     val ready = deviceStats as? DeviceStatsState.Ready
-    val cloud = ready?.rankings?.get(null)
+    val pending by viewModel.pending.collectAsStateWithLifecycle()
+    val cloud = ready?.snapshot?.rankings?.let { DeviceRanking(it.getValue(RecapTopKind.SONG), it.getValue(RecapTopKind.ARTIST)) }
     val summary = ready?.summary
     val totalPlayTime = summary?.totalPlayTimeMs ?: localTotalPlayTime
     val uniqueSongsCount = summary?.uniqueSongs ?: localUniqueSongsCount
     val uniqueArtistsCount = summary?.uniqueArtists ?: localUniqueArtistsCount
     val uniqueAlbumsCount = summary?.uniqueAlbums ?: localUniqueAlbumsCount
-    var device by remember(selectedOption, indexChips, ready != null) { mutableStateOf<String?>(null) }
+    val device by viewModel.deviceFilter.collectAsStateWithLifecycle()
     val figure = listeningFigure(totalPlayTime)
     val figureUnit = stringResource(
         if (figure.unit == ListeningUnit.HOURS) R.string.stats_share_hours else R.string.stats_share_minutes,
@@ -409,6 +412,32 @@ fun StatsScreen(
                 )
             }
 
+            if (ready != null || device != null) {
+                item(key = "device_filters") {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                null to R.string.stats_device_all,
+                                "phone" to R.string.stats_device_phone,
+                                "desktop" to R.string.stats_device_desktop,
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = device == key,
+                                    onClick = { viewModel.deviceFilter.value = key },
+                                    label = { Text(stringResource(label)) },
+                                )
+                            }
+                        }
+                }
+            }
+            if (pending > 0 || ready?.stale == true) {
+                item(key = "sync_status") {
+                    Text((if (ready?.stale == true) "Última copia guardada · " else "") + "Pendientes locales · $pending",
+                        Modifier.padding(horizontal = 16.dp))
+                }
+            }
             if (deviceStats == DeviceStatsState.Loading) {
                 item(key = "stats_loading") {
                     androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -445,8 +474,11 @@ fun StatsScreen(
             if (summary != null) {
                 item(key = "device_shares") {
                     Column(Modifier.padding(horizontal = 16.dp)) {
+                        var exact by remember { mutableStateOf(false) }
                         Text(
-                            stringResource(R.string.stats_device_total, summary.totalPlayTimeMs / 60_000, summary.uniqueSongs),
+                            if (exact) "${summary.totalPlayTimeMs} ms" else stringResource(R.string.stats_device_total,
+                                if (summary.totalPlayTimeMs > 0) maxOf(1L, summary.totalPlayTimeMs / 60_000) else 0L, summary.uniqueSongs),
+                            modifier = Modifier.clickable { exact = !exact },
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -511,26 +543,14 @@ fun StatsScreen(
                         selected = rank,
                         onSelect = { rank = it },
                     )
-                    if (ready != null && (rank == StatsRank.SONGS || rank == StatsRank.ARTISTS)) {
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            listOf(
-                                null to R.string.stats_device_all,
-                                "phone" to R.string.stats_device_phone,
-                                "desktop" to R.string.stats_device_desktop,
-                            ).forEach { (key, label) ->
-                                FilterChip(
-                                    selected = device == key,
-                                    onClick = { device = key },
-                                    label = { Text(stringResource(label)) },
-                                )
-                            }
-                        }
+                    if (ready != null) {
                         val songs = rank == StatsRank.SONGS
-                        val ranking = ready.rankings[device]
-                        val rows = (if (songs) ranking?.songs else ranking?.artists).orEmpty()
+                        val rows = ready.snapshot.rankings.getValue(when (rank) {
+                            StatsRank.SONGS -> RecapTopKind.SONG
+                            StatsRank.ARTISTS -> RecapTopKind.ARTIST
+                            StatsRank.ALBUMS -> RecapTopKind.ALBUM
+                            StatsRank.PLAYLISTS -> RecapTopKind.PLAYLIST
+                        })
                         if (rows.isEmpty()) EmptyRankText()
                         rows.take(if (rankExpanded) 20 else 5).forEachIndexed { index, row ->
                             RankRow(
@@ -954,6 +974,7 @@ fun StatsScreen(
         }
 
         if (showHistorySheet) {
+            val allTimePlayTime by viewModel.allTimePlayTime.collectAsStateWithLifecycle()
             ActivityHistoryBottomSheet(
                 onDismiss = { showHistorySheet = false },
                 totalPlayTimeMs = totalPlayTime,
