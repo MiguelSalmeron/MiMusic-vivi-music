@@ -8,12 +8,9 @@ import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -26,7 +23,6 @@ import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -42,7 +38,6 @@ class MimusicCloudAuthAndOutboxTest {
 
     private class InMemoryStore(override val outboxFile: File) : MimusicCloud.Store {
         private val map = ConcurrentHashMap<String, String>()
-        @Volatile var cloudRecaps = false
 
         override fun getString(key: String): String? = map[key]
         override fun putString(key: String, value: String) {
@@ -50,10 +45,6 @@ class MimusicCloudAuthAndOutboxTest {
         }
         override fun remove(key: String) {
             map.remove(key)
-        }
-        override fun cloudRecapsEnabled(): Boolean = cloudRecaps
-        override suspend fun disableCloudRecaps() {
-            cloudRecaps = false
         }
     }
 
@@ -178,194 +169,112 @@ class MimusicCloudAuthAndOutboxTest {
     }
 
     @Test
-    fun signOutClearsOutboxFileAndPreventsCrossAccountUpload() = runBlocking(Dispatchers.IO) {
-        val nowSec = clockMs.get() / 1000
-        val jwtA = fakeJwt("user-A", nowSec + 3600)
-        val jwtB = fakeJwt("user-B", nowSec + 3600)
-        seedTokens(jwtA, "ref-A", "user-A", nowSec + 3600)
-
-        val failRequests = AtomicReference(true)
-        val uploadedBodies = CopyOnWriteArrayList<String>()
-
-        server.createContext("/rest/v1/listen_events") { ex ->
-            val body = ex.requestBody.bufferedReader().readText()
-            if (failRequests.get()) {
-                ex.respond(503, """{"error":"offline"}""")
-            } else {
-                uploadedBodies += body
-                ex.respond(201, "")
-            }
-        }
-        server.createContext("/rest/v1/rpc/upsert_last_session") { ex ->
-            val body = ex.requestBody.bufferedReader().readText()
-            if (failRequests.get()) {
-                ex.respond(503, """{"error":"offline"}""")
-            } else {
-                uploadedBodies += body
-                ex.respond(200, "true")
-            }
-        }
-
-        // Offline while signed in as Account A → persisted in mimusic_outbox.json
-        cloud.enqueueOrSendEvent(
-            MimusicCloud.ListenEventDraft(
-                id = "ev-account-a",
-                videoId = "vidA",
-                title = "Secret A",
-                artist = "Artist A",
-                playedMs = 45_000,
-                listenedAtMs = clockMs.get(),
-            ),
-        )
-        cloud.pushSession(
-            MimusicCloud.PendingSession(
-                videoId = "vidA",
-                title = "Secret A",
-                artist = "Artist A",
-                positionMs = 10_000,
-                clientUpdatedAtMs = clockMs.get(),
-            ),
-        )
-        assertTrue("Outbox file must exist after offline enqueue", store.outboxFile.exists())
-        assertFalse("No leftover .tmp file after atomic write", File(tempDir, "${MimusicCloud.OUTBOX}.tmp").exists())
-
-        // Sign out must delete tokens AND outbox file
+    fun legacyDrainPreservesSessionAndAccount() = runBlocking {
+        val exp = clockMs.get() / 1000 + 3600
+        seedTokens(fakeJwt("A", exp), "ref", "A", exp)
+        val draft = MimusicCloud.ListenEventDraft(MimusicCloud.newEventId(), "abcdefghijk", "t", "a", 31000, clockMs.get())
+        val session = MimusicCloud.PendingSession("abcdefghijk", "t", "a", 420, clientUpdatedAtMs = 9)
+        store.outboxFile.writeText("""{"session":${json.encodeToString(session)},"events":[${json.encodeToString(draft)}]}""")
+        cloud.prepareLegacy()
+        assertEquals(session, cloud.legacy.readSession("A"))
+        assertTrue(runCatching { cloud.legacy.drain("A") { error("offline") } }.isFailure)
         cloud.signOut()
-        assertFalse(cloud.signedIn())
-        assertFalse("signOut() must remove mimusic_outbox.json", store.outboxFile.exists())
-
-        // Sign in as Account B and flush online → nothing from Account A may be uploaded
-        failRequests.set(false)
-        seedTokens(jwtB, "ref-B", "user-B", nowSec + 3600)
-        cloud.flush()
-
-        assertTrue("Account B flush must not upload Account A outbox entries: $uploadedBodies", uploadedBodies.isEmpty())
+        seedTokens(fakeJwt("B", exp), "ref", "B", exp)
+        cloud.legacy.drain("B") { error("cross-account") }
+        assertEquals(null, cloud.legacy.readSession("B"))
+        assertFalse(ListenDelivery.owns(cloud.accountId(), "A"))
+        assertEquals(listOf(draft), cloud.legacy.readDrafts("A"))
+        seedTokens(fakeJwt("A", exp), "ref", "A", exp)
+        cloud.legacy.drain("A") {
+            assertEquals(draft.id, it.single().draft.id)
+            MimusicCloud.IngestReceipt(1, 0, 1, 0, listOf(MimusicCloud.IngestResult(0, draft.id, "duplicate", draft.id, null, false)))
+        }
+        assertTrue(cloud.legacy.readDrafts("A").isEmpty())
+        cloud.legacy.preserve("A", session.copy(clientUpdatedAtMs = 12))
+        cloud.legacy.acknowledged("A", session)
+        assertEquals(12L, cloud.legacy.readSession("A")?.clientUpdatedAtMs)
     }
 
     @Test
-    fun flushUsesAtomicWriteAndPreservesEventsEnqueuedConcurrently() = runBlocking(Dispatchers.IO) {
-        val nowSec = clockMs.get() / 1000
-        val jwt = fakeJwt("user-A", nowSec + 3600)
-        seedTokens(jwt, "ref-A", "user-A", nowSec + 3600)
-
-        val offline = AtomicReference(true)
-        val ev1InFlight = CountDownLatch(1)
-        val allowEv1Finish = CountDownLatch(1)
-        val postedEventIds = CopyOnWriteArrayList<String>()
-
-        server.createContext("/rest/v1/listen_events") { ex ->
-            val body = ex.requestBody.bufferedReader().readText()
-            if (offline.get()) {
-                ex.respond(503, """{"error":"offline"}""")
-                return@createContext
-            }
-            if ("\"ev-1\"" in body) {
-                ev1InFlight.countDown()
-                allowEv1Finish.await(3, TimeUnit.SECONDS)
-                postedEventIds += "ev-1"
-                ex.respond(201, "")
-            } else {
-                // Simulate ev-2 failing online so it stays queued in outbox while ev-1 flushes.
-                ex.respond(503, """{"error":"transient"}""")
-            }
-        }
-
-        // Queue ev-1 offline
-        cloud.enqueueOrSendEvent(
-            MimusicCloud.ListenEventDraft(
-                id = "ev-1",
-                videoId = "vid1",
-                title = "Track 1",
-                artist = "Artist 1",
-                playedMs = 60_000,
-                listenedAtMs = clockMs.get(),
-            ),
-        )
-        assertTrue(store.outboxFile.exists())
-
-        // Start flush online; pause server while handling ev-1
-        offline.set(false)
-        val flushJob = async { cloud.flush() }
-        assertTrue("ev-1 should enter flush", ev1InFlight.await(3, TimeUnit.SECONDS))
-
-        // Concurrently enqueue ev-2 while flush is mid-flight
-        cloud.enqueueOrSendEvent(
-            MimusicCloud.ListenEventDraft(
-                id = "ev-2",
-                videoId = "vid2",
-                title = "Track 2",
-                artist = "Artist 2",
-                playedMs = 90_000,
-                listenedAtMs = clockMs.get() + 1_000,
-            ),
-        )
-
-        allowEv1Finish.countDown()
-        flushJob.await()
-
-        assertEquals(listOf("ev-1"), postedEventIds)
-        assertTrue(store.outboxFile.exists())
-        assertFalse("Atomic write must not leave .tmp file behind", File(tempDir, "${MimusicCloud.OUTBOX}.tmp").exists())
-
-        val persisted = store.outboxFile.readText()
-        assertNotNull(json.parseToJsonElement(persisted))
-        assertFalse("Flushed ev-1 should be removed from outbox", "\"ev-1\"" in persisted)
-        assertTrue("Concurrently queued ev-2 must be preserved in outbox", "\"ev-2\"" in persisted)
+    fun unknownOwnerAndCorruptionArchived() {
+        store.outboxFile.writeText("""{"events":[]}""")
+        cloud.prepareLegacy()
+        val exp = clockMs.get() / 1000 + 3600
+        seedTokens(fakeJwt("A", exp), "ref", "A", exp)
+        store.outboxFile.writeText("{")
+        cloud.prepareLegacy()
+        assertEquals(2, store.privateSyncDir.listFiles()!!.count { it.name.startsWith("archive-") })
+        assertTrue(cloud.legacy.readDrafts("A").isEmpty())
     }
 
     @Test
-    fun flushRetries401OnceAndReusesRefreshedTokenAcrossAllRemainingEvents() = runBlocking(Dispatchers.IO) {
-        val nowSec = clockMs.get() / 1000
-        val staleJwt = fakeJwt("user-A", nowSec + 3600)
-        val freshJwt = fakeJwt("user-A", nowSec + 7200)
-        seedTokens(staleJwt, "ref-1", "user-A", nowSec + 3600)
+    fun receiptConfirmsOnlyDefinitiveResults() = runBlocking {
+        val seen = mutableMapOf<String, String?>()
+        val results = listOf(
+            MimusicCloud.IngestResult(0, "a", "inserted", "a", null, false),
+            MimusicCloud.IngestResult(1, "b", "duplicate", "z", null, false),
+            MimusicCloud.IngestResult(2, "c", "rejected", null, "invalid", false),
+            MimusicCloud.IngestResult(3, "d", "rejected", null, "40001", false),
+            MimusicCloud.IngestResult(4, "e", "rejected", null, "busy", true),
+        )
+        assertTrue(ListenDelivery.apply(MimusicCloud.IngestReceipt(5, 1, 1, 3, results)) { id, reason -> seen[id] = reason })
+        assertEquals(mapOf("a" to null, "b" to null, "c" to "invalid"), seen)
+    }
 
-        val offline = AtomicReference(true)
-        val refreshCalls = AtomicInteger(0)
-        val unauthorizedCalls = AtomicInteger(0)
-        val uploadedCount = AtomicInteger(0)
-
-        server.createContext("/auth/v1/token") { ex ->
-            refreshCalls.incrementAndGet()
-            ex.respond(
-                200,
-                """{"access_token":"$freshJwt","refresh_token":"ref-2","expires_in":3600,"user":{"id":"user-A"}}""",
-            )
+    @Test
+    fun unconfirmedTransportDoesNotAcknowledge() = runBlocking {
+        val exp = clockMs.get() / 1000 + 3600
+        seedTokens(fakeJwt("A", exp), "ref", "A", exp)
+        val code = AtomicInteger()
+        val calls = AtomicInteger()
+        server.createContext("/rest/v1/rpc/ingest_listen_events_v2") {
+            it.requestBody.readBytes()
+            calls.incrementAndGet()
+            it.respond(code.get(), """{"code":"40001"}""")
         }
-        server.createContext("/rest/v1/listen_events") { ex ->
-            if (offline.get()) {
-                ex.respond(503, """{"error":"offline"}""")
-                return@createContext
+        val draft = MimusicCloud.ListenEventDraft(MimusicCloud.newEventId(), "abcdefghijk", "t", "a", 31000, clockMs.get())
+        for (status in listOf(409, 429, 500, 503, 200)) {
+            code.set(status)
+            assertTrue(runCatching { cloud.ingestListenEventsV2("A", listOf(MimusicCloud.ListenUpload(draft, false))) }.isFailure)
+        }
+        assertTrue(calls.get() >= 5)
+    }
+
+    @Test
+    fun canonicalMetadataOnly() {
+        for (value in listOf(null, "", "  ", "LA12345678", "local:234", "UCshort")) {
+            assertEquals(null, ListenMetadataSanitizer.artistId(value))
+            assertEquals(null, ListenMetadataSanitizer.albumId(value))
+        }
+        val id = "UC" + "a".repeat(22)
+        assertEquals(id, ListenMetadataSanitizer.artistId(" $id "))
+        assertEquals("MPREabc", ListenMetadataSanitizer.albumId(" MPREabc "))
+    }
+
+    @Test
+    fun drainRefreshesOnceAndKeepsOriginalUuid() = runBlocking {
+        val exp = clockMs.get() / 1000 + 3600
+        val fresh = fakeJwt("A", exp + 5000)
+        seedTokens(fakeJwt("A", exp), "ref", "A", exp)
+        val draft = MimusicCloud.ListenEventDraft(MimusicCloud.newEventId(), "abcdefghijk", "t", "a", 31000, clockMs.get())
+        store.outboxFile.writeText("""{"events":[${json.encodeToString(draft)}]}""")
+        cloud.prepareLegacy()
+        val refresh = AtomicInteger()
+        server.createContext("/auth/v1/token") {
+            refresh.incrementAndGet()
+            it.respond(200, """{"access_token":"$fresh","refresh_token":"next","expires_in":3600,"user":{"id":"A"}}""")
+        }
+        server.createContext("/rest/v1/rpc/ingest_listen_events_v2") {
+            val body = it.requestBody.readBytes().decodeToString()
+            when {
+                draft.id !in body -> it.respond(400, "{}")
+                it.requestHeaders.getFirst("Authorization") != "Bearer $fresh" -> it.respond(401, "{}")
+                else -> it.respond(200, """{"received":1,"inserted":1,"duplicates":0,"rejected":0,
+                    "results":[{"position":0,"id":"${draft.id}","status":"inserted","remote_id":"${draft.id}","reason":null,"retryable":false}]}""")
             }
-            if (ex.requestHeaders.getFirst("Authorization") != "Bearer $freshJwt") {
-                unauthorizedCalls.incrementAndGet()
-                ex.respond(401, """{"message":"JWT expired"}""")
-            } else {
-                uploadedCount.incrementAndGet()
-                ex.respond(201, "")
-            }
         }
-
-        // Enqueue 3 events offline
-        repeat(3) { i ->
-            cloud.enqueueOrSendEvent(
-                MimusicCloud.ListenEventDraft(
-                    id = "flush-ev-$i",
-                    videoId = "vid-$i",
-                    title = "Song $i",
-                    artist = "Artist",
-                    playedMs = 40_000,
-                    listenedAtMs = clockMs.get() + i * 1_000L,
-                ),
-            )
-        }
-
-        // Reconnect: first event gets 401 → refreshes once → remaining 2 events use freshJwt directly.
-        offline.set(false)
-        cloud.flush()
-
-        assertEquals(1, refreshCalls.get())
-        assertEquals("Only the first item should see 401 before fresh token is reused", 1, unauthorizedCalls.get())
-        assertEquals(3, uploadedCount.get())
+        cloud.legacy.drain("A") { cloud.ingestListenEventsV2("A", it) }
+        assertEquals(1, refresh.get())
+        assertTrue(cloud.legacy.readDrafts("A").isEmpty())
     }
 }

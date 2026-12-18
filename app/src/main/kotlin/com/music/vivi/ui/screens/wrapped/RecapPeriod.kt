@@ -519,3 +519,6 @@ object RecapPeriods {
         }
     }
 }
+
+internal fun RecapPeriod.closedForStats(today: LocalDate = LocalDate.now()) =
+    !endExclusive.isAfter(today.atStartOfDay())

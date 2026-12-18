@@ -12,7 +12,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,7 +42,14 @@ object MimusicSync {
         recapInvalidationListeners.addIfAbsent(listener)
     }
 
+    @Volatile private var snapshots: com.music.vivi.mimusic.stats.StatsSnapshotStore? = null
+
+    @Synchronized internal fun snapshotStore(context: Context) = snapshots ?:
+        com.music.vivi.mimusic.stats.StatsSnapshotStore(context.noBackupFilesDir.resolve("listening-stats"))
+            .also { snapshots = it }
+
     fun invalidateRecapCaches() {
+        snapshots?.invalidate()
         for (listener in recapInvalidationListeners) {
             runCatching { listener() }
         }
@@ -52,49 +58,27 @@ object MimusicSync {
 
     fun cloud(context: Context): MimusicCloud {
         cloudRef.get()?.let { return it }
+        snapshotStore(context.applicationContext)
         val created = MimusicCloud(context.applicationContext)
         return if (cloudRef.compareAndSet(null, created)) created else cloudRef.get()!!
     }
 
-    fun onListenCounted(
-        context: Context,
-        videoId: String,
-        title: String,
-        artist: String,
-        playedMs: Long,
-        playlistKey: String?,
-        listenedAtMs: Long = System.currentTimeMillis(),
-    ) {
-        val c = cloud(context)
-        if (!c.signedIn()) {
-            timber.log.Timber.tag("MIMUSIC").d("onListenCounted skipped: not signed in")
-            return
-        }
-        val device = if (context.isTv()) "tv" else "phone"
-        val (ctxType, ctxId) = playlistContext(playlistKey)
-        timber.log.Timber.tag("MIMUSIC").d("onListenCounted video=%s playedMs=%d", videoId, playedMs)
-        scope.launch {
-            val meta = resolveListenMeta(context, videoId, playlistKey)
-            c.enqueueOrSendEvent(
-                MimusicCloud.ListenEventDraft(
-                    id = MimusicCloud.newEventId(),
-                    videoId = videoId,
-                    title = title,
-                    artist = artist,
-                    playedMs = playedMs.toInt().coerceAtLeast(0),
-                    listenedAtMs = listenedAtMs,
-                    contextType = ctxType,
-                    contextId = ctxId,
-                    deviceLabel = device,
-                    deviceId = c.deviceId(),
-                    artistId = meta.artistId,
-                    albumId = meta.albumId,
-                    albumTitle = meta.albumTitle,
-                    thumbnailUrl = meta.thumbnailUrl,
-                    contextName = meta.contextName,
-                    isVideo = meta.isVideo,
-                ),
-            )
+    private val captures = SupervisorJob()
+
+    suspend fun awaitCaptures() {
+        captures.children.toList().forEach { it.join() }
+    }
+
+    fun capture(context: Context, block: com.music.vivi.db.MusicDatabase.() -> Unit) {
+        val app = context.applicationContext
+        scope.launch(captures) {
+            try {
+                val db = EntryPointAccessors.fromApplication(app, WidgetEntryPoint::class.java).database()
+                db.withTransaction { block() }
+                MimusicListenSyncWorker.enqueue(app)
+            } catch (e: Exception) {
+                timber.log.Timber.tag("MIMUSIC").e(e, "Listen capture or scheduling failed")
+            }
         }
     }
 
@@ -273,7 +257,6 @@ object MimusicSync {
         }
     }
 
-    /** Full local cleanup on MIMUSIC sign-out (tokens, outbox, Realtime, ticker, backfill, caches). */
     fun signOut(context: Context) {
         val app = context.applicationContext
         MimusicListenBackfill.resetOnSignOut()
@@ -281,7 +264,10 @@ object MimusicSync {
         MimusicPresence.reset()
         _lastRemoteSession.value = null
         lastSessionPushMs.set(0)
+        val previous = cloud(app).accountId()
         cloud(app).signOut()
+        snapshotStore(app).purge()
+        previous?.let { MimusicListenSyncWorker.cancel(app, it) }
         invalidateRecapCaches()
     }
 
@@ -289,6 +275,7 @@ object MimusicSync {
     fun onSignedIn(context: Context) {
         val app = context.applicationContext
         invalidateRecapCaches()
+        MimusicListenSyncWorker.enqueue(app)
         val provider = synchronized(tickerLock) { tickerProvider }
         if (provider != null) {
             startSessionTicker(app, provider)
@@ -298,6 +285,7 @@ object MimusicSync {
     }
 
     fun flush(context: Context) {
+        MimusicListenSyncWorker.enqueue(context)
         scope.launch {
             val c = cloud(context)
             c.flush()
@@ -324,43 +312,7 @@ object MimusicSync {
         val isPlaying: Boolean,
     )
 
-    data class ListenMeta(
-        val artistId: String? = null,
-        val albumId: String? = null,
-        val albumTitle: String? = null,
-        val thumbnailUrl: String? = null,
-        val contextName: String? = null,
-        val isVideo: Boolean = false,
-    )
-
-    internal suspend fun resolveListenMeta(
-        context: Context,
-        videoId: String,
-        playlistKey: String?,
-    ): ListenMeta = runCatching {
-        val db = EntryPointAccessors.fromApplication(
-            context.applicationContext,
-            WidgetEntryPoint::class.java,
-        ).database()
-        val song = db.song(videoId).first()?.song
-        val artistId = db.songArtistMap(videoId).minByOrNull { it.position }?.artistId
-        val contextName = playlistKey?.let { key ->
-            db.playlistOrigin(key).first()?.name
-        }
-        ListenMeta(
-            artistId = artistId,
-            albumId = song?.albumId,
-            albumTitle = song?.albumName,
-            thumbnailUrl = song?.thumbnailUrl,
-            contextName = contextName,
-            isVideo = song?.isVideo == true,
-        )
-    }.getOrElse {
-        timber.log.Timber.tag("MIMUSIC").w(it, "resolveListenMeta failed video=%s", videoId)
-        ListenMeta()
-    }
-
-    private fun playlistContext(playlistKey: String?): Pair<String?, String?> {
+    internal fun playlistContext(playlistKey: String?): Pair<String?, String?> {
         val ctxType = when {
             playlistKey == null -> null
             playlistKey.startsWith("remote:") -> "playlist"

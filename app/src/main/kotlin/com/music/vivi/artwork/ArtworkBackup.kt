@@ -25,11 +25,11 @@ object ArtworkBackup {
         }
     }
 
-    fun restore(context: Context, entryName: String, input: InputStream): Boolean {
+    fun restore(context: Context, entryName: String, input: InputStream, base: File = context.filesDir): Boolean {
         if (!entryName.startsWith(PREFIX)) return false
         val relative = entryName.removePrefix(PREFIX)
         if (!USER_ARTWORK_PATH.matches(relative)) return false
-        val root = context.filesDir.resolve("artwork/user").apply(File::mkdirs)
+        val root = base.resolve("artwork/user").apply(File::mkdirs)
         val target = root.resolve(relative)
         val rootPath = root.canonicalFile.toPath()
         val targetPath = target.canonicalFile.toPath()

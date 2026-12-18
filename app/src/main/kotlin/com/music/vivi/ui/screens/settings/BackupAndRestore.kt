@@ -88,6 +88,7 @@ fun BackupAndRestore(
     var pendingCsvUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
     val context = LocalContext.current
+    RestorePreflight(viewModel)
     val coroutineScope = rememberCoroutineScope()
 
     val backupLauncher =

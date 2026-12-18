@@ -14,7 +14,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.database.SQLException
+import com.music.vivi.mimusic.MimusicSync
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.audiofx.AudioEffect
@@ -558,6 +558,8 @@ class MusicService :
     private fun maybeShowLockScreen() {
         if (!isLockScreenPlaybackEligible()) return
         if (LockScreenActivity.dismissedForCurrentLockCycle) return
+        val power = getSystemService(PowerManager::class.java)
+        if (power?.isInteractive != true) return
         val keyguard = getSystemService(KeyguardManager::class.java) ?: return
         if (!keyguard.isKeyguardLocked) return
         LockScreenActivity.show(this)
@@ -1193,7 +1195,7 @@ class MusicService :
                 // Use cached preferences instead of runBlocking
                 setOffloadEnabled(if (cachedCrossfadeEnabled) false else cachedAudioOffload)
                 skipSilenceEnabled = cachedSkipSilence
-                addAnalyticsListener(PlaybackStatsListener(false, this@MusicService))
+                addAnalyticsListener(PlaybackStatsListener(true, this@MusicService))
 
                 // Cleanup handled manually in onDestroy/release
             }
@@ -1230,7 +1232,10 @@ class MusicService :
                         if (hasAudioFocus && wasPlayingBeforeAudioFocusLoss && !player.isPlaying) {
                             // Don't start local playback if casting
                             if (castConnectionHandler?.isCasting?.value != true) {
-                                player.play()
+                                runCatching { player.play() }
+                                    .onFailure {
+                                        Timber.tag(TAG).w(it, "Could not resume playback on focus gain")
+                                    }
                             }
                             wasPlayingBeforeAudioFocusLoss = false
                         }
@@ -2222,7 +2227,7 @@ class MusicService :
                     )
                     Timber.tag(TAG).d("[Prefetch] Cached stream URL for $nextMediaId (expires in ${playbackData.streamExpiresInSeconds}s)")
 
-                    playbackData.format?.let { format ->
+                    playbackData.format.let { format ->
                         val loudnessDb = playbackData.audioConfig?.loudnessDb
                         val perceptualLoudnessDb = playbackData.audioConfig?.perceptualLoudnessDb
                         database.query {
@@ -2298,7 +2303,11 @@ class MusicService :
 
         if (playWhenReady) {
             lastPausedElapsedMs = 0L
-            startService(Intent(this, MusicService::class.java))
+            try {
+                startService(Intent(this, MusicService::class.java))
+            } catch (error: Exception) {
+                Timber.tag(TAG).w(error, "startService failed in onPlayWhenReadyChanged")
+            }
         } else if (player.mediaItemCount > 0 &&
             player.playbackState != Player.STATE_IDLE &&
             player.playbackState != Player.STATE_ENDED
@@ -3276,12 +3285,22 @@ class MusicService :
             val playlistKey = meta?.playlistKey
             val playlistName = meta?.playlistName
             val playlistThumb = meta?.playlistThumbnailUrl
-            // One wall-clock instant for Room event + cloud listened_at (same natural key).
-            val ts = LocalDateTime.now()
-            val listenedAtMs = com.music.vivi.mimusic.MimusicTime.roomWallClockToUtcMillis(ts)
-
-            database.query {
-                incrementTotalPlayTime(mediaItem.mediaId, playbackStats.totalPlayTimeMs)
+            val start = playbackStats.playbackStateHistory.firstOrNull {
+                it.playbackState == PlaybackStats.PLAYBACK_STATE_PLAYING
+            }?.eventTime?.realtimeMs
+            val played = playbackStats.totalPlayTimeMs
+            val elapsed = SystemClock.elapsedRealtime()
+            val startedMs = System.currentTimeMillis() - (start?.let { elapsed - it } ?: played).coerceAtLeast(0)
+            val ts = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(startedMs), java.time.ZoneId.systemDefault())
+            val cloud = MimusicSync.cloud(this)
+            val event = Event(
+                songId = mediaItem.mediaId, timestamp = ts, playTime = played, playlistKey = playlistKey,
+                ownerUserId = cloud.playbackOwner(startedMs), originDeviceId = cloud.deviceId(),
+                originDeviceLabel = "phone", isLegacy = false, listenedAtUtcMs = startedMs,
+            )
+            if (played > 0) MimusicSync.capture(this) {
+                if (meta != null && meta.id == event.songId) insert(meta)
+                else insert(com.music.vivi.db.entities.SongEntity(event.songId, mediaItem.mediaMetadata.title?.toString().orEmpty()))
                 if (playlistKey != null) {
                     val fallbackName = playlistName?.takeIf { it.isNotBlank() } ?: "Playlist"
                     insertOrUpdatePlaylistOrigin(
@@ -3295,28 +3314,9 @@ class MusicService :
                         )
                     )
                 }
-                try {
-                    insert(
-                        Event(
-                            songId = mediaItem.mediaId,
-                            timestamp = ts,
-                            playTime = playbackStats.totalPlayTimeMs,
-                            playlistKey = playlistKey,
-                        ),
-                    )
-                } catch (_: SQLException) {
-                }
+                insertListen(event)
+                incrementTotalPlayTime(event.songId, played)
             }
-            // MIMUSIC cloud: Room stays local; also enqueue/send to Supabase when signed in.
-            com.music.vivi.mimusic.MimusicSync.onListenCounted(
-                this@MusicService,
-                videoId = mediaItem.mediaId,
-                title = mediaItem.mediaMetadata.title?.toString().orEmpty(),
-                artist = mediaItem.mediaMetadata.artist?.toString().orEmpty(),
-                playedMs = playbackStats.totalPlayTimeMs,
-                playlistKey = playlistKey,
-                listenedAtMs = listenedAtMs,
-            )
         }
 
         if (playbackStats.totalPlayTimeMs >= historyDurationMs) {
@@ -3550,30 +3550,37 @@ class MusicService :
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = mediaSession
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            MusicWidgetReceiver.ACTION_PLAY_PAUSE -> {
-                if (player.isPlaying) player.pause() else player.play()
-                updateWidgetUI(player.isPlaying)
+        val action = intent?.action
+        if (action == null || !isAllowedMusicServiceAction(action)) {
+            if (action != null && action.startsWith(WIDGET_ACTION_PREFIX)) {
+                Timber.tag(TAG).w("Ignored unknown widget action %s", action)
             }
-            MusicWidgetReceiver.ACTION_LIKE -> {
-                toggleLike()
-            }
-            MusicWidgetReceiver.ACTION_NEXT -> {
-                player.seekToNext()
-                updateWidgetUI(player.isPlaying)
-            }
-            MusicWidgetReceiver.ACTION_PREVIOUS -> {
-                player.seekToPrevious()
-                updateWidgetUI(player.isPlaying)
-            }
-            MusicWidgetReceiver.ACTION_UPDATE_WIDGET -> {
-                updateWidgetUI(player.isPlaying)
-                if (player.isPlaying && widgetUpdateJob?.isActive != true) {
-                    startWidgetUpdates()
+        } else {
+            when (action) {
+                MusicWidgetReceiver.ACTION_PLAY_PAUSE -> {
+                    if (player.isPlaying) player.pause() else player.play()
+                    updateWidgetUI(player.isPlaying)
                 }
-            }
-            TurntableWidgetReceiver.ACTION_UPDATE_TURNTABLE_WIDGET -> {
-                updateWidgetUI(player.isPlaying)
+                MusicWidgetReceiver.ACTION_LIKE -> {
+                    toggleLike()
+                }
+                MusicWidgetReceiver.ACTION_NEXT -> {
+                    player.seekToNext()
+                    updateWidgetUI(player.isPlaying)
+                }
+                MusicWidgetReceiver.ACTION_PREVIOUS -> {
+                    player.seekToPrevious()
+                    updateWidgetUI(player.isPlaying)
+                }
+                MusicWidgetReceiver.ACTION_UPDATE_WIDGET -> {
+                    updateWidgetUI(player.isPlaying)
+                    if (player.isPlaying && widgetUpdateJob?.isActive != true) {
+                        startWidgetUpdates()
+                    }
+                }
+                TurntableWidgetReceiver.ACTION_UPDATE_TURNTABLE_WIDGET -> {
+                    updateWidgetUI(player.isPlaying)
+                }
             }
         }
 
@@ -3905,6 +3912,11 @@ class MusicService :
         private val LOCK_SCREEN_OFF_RETRY_DELAYS_MS = longArrayOf(0L, 300L, 500L)
 
         private const val TAG = "MusicService"
+
+        fun newWidgetActionIntent(context: Context, action: String): Intent =
+            Intent(context, MusicService::class.java).apply {
+                this.action = action
+            }
 
         @Volatile
         var isRunning = false

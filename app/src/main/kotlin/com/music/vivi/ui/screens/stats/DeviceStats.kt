@@ -13,7 +13,8 @@ sealed interface DeviceStatsState {
     data object Fallback : DeviceStatsState
     data class Ready(
         val summary: RecapSummary,
-        val rankings: Map<String?, DeviceRanking>,
+        val snapshot: com.music.vivi.mimusic.stats.StatsSnapshot,
+        val stale: Boolean,
     ) : DeviceStatsState
 }
 
@@ -38,9 +39,10 @@ internal suspend fun deviceRankings(
 }
 
 internal fun RecapSummary.percent(device: String): Int {
-    if (totalPlayTimeMs <= 0) return 0
+    val global = byDevice.sumOf { it.second }
+    if (global <= 0) return 0
     val ms = byDevice.firstOrNull { it.first == device }?.second ?: 0L
-    return (100.0 * ms / totalPlayTimeMs).roundToInt().coerceIn(0, 100)
+    return (100.0 * ms / global).roundToInt().coerceIn(0, 100)
 }
 
 internal fun List<RecapTopItem>.rankFor(device: String?): List<RecapTopItem> {

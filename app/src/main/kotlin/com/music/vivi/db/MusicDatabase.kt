@@ -175,9 +175,10 @@ abstract class InternalDatabase : RoomDatabase() {
         fun buildBuilder(
             context: Context,
             useBoundedPools: Boolean = true,
+            name: String = DB_NAME,
         ): Builder<InternalDatabase> =
             Room
-                .databaseBuilder(context, InternalDatabase::class.java, DB_NAME)
+                .databaseBuilder(context, InternalDatabase::class.java, name)
                 .addMigrations(
                     MIGRATION_1_2,
                     MIGRATION_21_24,

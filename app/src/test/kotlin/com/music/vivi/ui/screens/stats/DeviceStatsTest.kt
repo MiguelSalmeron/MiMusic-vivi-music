@@ -34,7 +34,7 @@ class DeviceStatsTest {
     @Test fun mapsSummaryAndNulls() {
         assertEquals(2, summary.uniqueSongs)
         assertEquals(listOf(60, 30, 10), listOf("phone", "desktop", "tv").map(summary::percent))
-        assertEquals(0, summary.copy(totalPlayTimeMs = 0).percent("phone"))
+        assertEquals(60, summary.copy(totalPlayTimeMs = 0).percent("phone"))
         assertNull(rows.first().thumbnailUrl)
         assertEquals(3, rows.size)
     }

@@ -12,12 +12,17 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.music.vivi.constants.LockScreenNotificationBadgeKey
+import com.music.vivi.utils.ViviPrefCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import timber.log.Timber
 
 /**
  * Optional privacy-preserving NotificationListenerService that exposes only the count of
@@ -25,27 +30,45 @@ import kotlinx.coroutines.flow.asStateFlow
  * indicator badge without reading notification content.
  */
 class LockScreenNotificationService : NotificationListenerService() {
+    private val handler = Handler(Looper.getMainLooper())
+    private val refreshRunnable = Runnable { refreshCount() }
+
     override fun onListenerConnected() {
-        refreshCount()
+        scheduleRefreshCount()
     }
 
     override fun onListenerDisconnected() {
+        handler.removeCallbacks(refreshRunnable)
         _pendingCount.value = 0
     }
 
+    override fun onDestroy() {
+        handler.removeCallbacks(refreshRunnable)
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        refreshCount()
+        scheduleRefreshCount()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        refreshCount()
+        scheduleRefreshCount()
     }
 
     override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
-        refreshCount()
+        scheduleRefreshCount()
+    }
+
+    private fun scheduleRefreshCount() {
+        handler.removeCallbacks(refreshRunnable)
+        handler.postDelayed(refreshRunnable, REFRESH_DEBOUNCE_MS)
     }
 
     private fun refreshCount() {
+        if (ViviPrefCache.get(LockScreenNotificationBadgeKey) != true) {
+            _pendingCount.value = 0
+            return
+        }
         val count = runCatching {
             val active = activeNotifications ?: return@runCatching 0
             val rankingMap = runCatching { currentRanking }.getOrNull()
@@ -80,6 +103,7 @@ class LockScreenNotificationService : NotificationListenerService() {
     }
 
     companion object {
+        private const val REFRESH_DEBOUNCE_MS = 250L
         private val _pendingCount = MutableStateFlow(0)
         val pendingCount: StateFlow<Int> = _pendingCount.asStateFlow()
 
@@ -112,7 +136,8 @@ class LockScreenNotificationService : NotificationListenerService() {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(intent)
                     return
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    Timber.w(error, "Could not open notification access settings")
                 }
             }
         }

@@ -48,10 +48,10 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,8 +60,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -85,8 +87,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -101,12 +111,13 @@ import com.music.vivi.constants.LockScreenArtworkKey
 import com.music.vivi.extensions.currentMetadata
 import com.music.vivi.extensions.togglePlayPause
 import com.music.vivi.ui.utils.rememberAmbientBlurredBitmap
-import com.music.vivi.utils.dataStore
-import com.music.vivi.utils.get
+import com.music.vivi.utils.ViviPrefCache
 import timber.log.Timber
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class LockScreenActivity : ComponentActivity() {
     private var bound = false
@@ -191,9 +202,12 @@ class LockScreenActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         forceShow = intent.getBooleanExtra(EXTRA_FORCE, false)
         publishClock()
-        @Suppress("DEPRECATION")
-        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
-        setShowWhenLocked(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             setInheritShowWhenLocked(true)
         }
@@ -267,6 +281,7 @@ class LockScreenActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        isVisible = false
         runCatching { unregisterReceiver(systemReceiver) }
         super.onDestroy()
     }
@@ -367,13 +382,18 @@ class LockScreenActivity : ComponentActivity() {
         private const val EXTRA_FORCE = "force"
         private const val LOCK_STATE_POLL_MS = 400L
 
-        @Volatile
-        var isVisible: Boolean = false
+        private val visible = AtomicBoolean(false)
+
+        var isVisible: Boolean
+            get() = visible.get()
+            set(value) {
+                visible.set(value)
+            }
 
         @Volatile
         var dismissedForCurrentLockCycle: Boolean = false
 
-        private var lastLaunchElapsed = 0L
+        private val lastLaunchElapsed = AtomicLong(0L)
 
         var trackTitle by mutableStateOf("")
         var artist by mutableStateOf("")
@@ -401,11 +421,30 @@ class LockScreenActivity : ComponentActivity() {
 
         fun show(context: Context) {
             if (isVisible || dismissedForCurrentLockCycle) return
-            if (context.dataStore.get(LockScreenArtworkKey, true) == false) return
+            if (ViviPrefCache.get(LockScreenArtworkKey) == false) return
+            if (!overlayPermissionGranted(context)) {
+                // Background activity launch (BAL) check.
+                // Confirmed in Android 15 docs
+                // (developer.android.com/about/versions/15/behavior-changes-15):
+                // - "Restrictions on starting foreground services while an app holds the
+                //   SYSTEM_ALERT_WINDOW permission": the visible-overlay requirement narrows
+                //   the SAW exemption for starting FOREGROUND SERVICES from the background.
+                // - "Secured background activity launches": PendingIntent creators block BAL
+                //   by default and non-visible windows no longer count for BAL. SAW remains
+                //   listed as an activity BAL exemption in Android's background-starts guide.
+                // Not confirmed: that an activity started here (from the notification-listener
+                // service in the background, with SAW granted) is always allowed on every
+                // Android 15/OEM build. The canDrawOverlays check above and the try/catch
+                // around startActivity keep the worst case passive: keep the normal
+                // MediaStyle notification and skip the overlay.
+                Timber.tag(TAG).d("Lock screen artwork skipped: overlay permission not granted")
+                return
+            }
 
             val now = SystemClock.elapsedRealtime()
-            if (now - lastLaunchElapsed < 300L) return
-            lastLaunchElapsed = now
+            val last = lastLaunchElapsed.get()
+            if (!lockScreenLaunchThrottleAllows(now, last)) return
+            if (!lastLaunchElapsed.compareAndSet(last, now)) return
 
             val launch = Intent(context, LockScreenActivity::class.java).apply {
                 addFlags(
@@ -417,7 +456,7 @@ class LockScreenActivity : ComponentActivity() {
             try {
                 context.startActivity(launch)
             } catch (error: Exception) {
-                Timber.tag(TAG).w(error, "Lock screen startActivity blocked")
+                Timber.tag(TAG).w(error, "Lock screen startActivity blocked; keeping media notification")
             }
         }
     }
@@ -430,10 +469,15 @@ private fun isXiaomiDevice(): Boolean =
 
 fun overlayPermissionGranted(context: Context): Boolean = Settings.canDrawOverlays(context)
 
-fun miuiLockPermissionsGranted(context: Context): Boolean {
-    if (!isXiaomiDevice()) return true
-    return miuiOpAllowedStrictly(context, 10020) && miuiOpAllowedStrictly(context, 10021)
+fun miuiLockPermissionState(context: Context): MiuiLockOpState {
+    if (!isXiaomiDevice()) return MiuiLockOpState.GRANTED
+    return combineMiuiLockOpStates(
+        listOf(resolveMiuiOpState(context, 10020), resolveMiuiOpState(context, 10021)),
+    )
 }
+
+fun miuiLockPermissionsGranted(context: Context): Boolean =
+    miuiLockPermissionState(context) == MiuiLockOpState.GRANTED
 
 fun batteryOptimizationIgnored(context: Context): Boolean =
     context.getSystemService(PowerManager::class.java)
@@ -442,20 +486,22 @@ fun batteryOptimizationIgnored(context: Context): Boolean =
 fun lockScreenAllCorePermissionsGranted(context: Context): Boolean =
     overlayPermissionGranted(context) && miuiLockPermissionsGranted(context)
 
-private fun miuiOpAllowedStrictly(context: Context, op: Int): Boolean {
-    return try {
-        val appOps = context.getSystemService(AppOpsManager::class.java) ?: return true
+private fun resolveMiuiOpState(context: Context, op: Int): MiuiLockOpState {
+    val result = runCatching {
+        val appOps = context.getSystemService(AppOpsManager::class.java)
+            ?: return@runCatching null
         val method = AppOpsManager::class.java.getMethod(
             "checkOpNoThrow",
             Int::class.javaPrimitiveType,
             Int::class.javaPrimitiveType,
             String::class.java,
         )
-        val mode = method.invoke(appOps, op, Process.myUid(), context.packageName) as Int
-        mode == AppOpsManager.MODE_ALLOWED
-    } catch (_: Exception) {
-        true
+        method.invoke(appOps, op, Process.myUid(), context.packageName) as? Int
     }
+    if (result.isFailure) {
+        Timber.tag("LockScreen").w(result.exceptionOrNull(), "Could not check MIUI op %d", op)
+    }
+    return miuiOpStateFromResult(result)
 }
 
 fun openOverlayPermissionSettings(context: Context) {
@@ -503,7 +549,12 @@ private fun launchFirstValidSettingsIntent(context: Context, intents: List<Inten
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
             return
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Timber.tag("LockScreen").w(
+                error,
+                "Settings intent could not be launched: %s",
+                intent.action ?: intent.component?.flattenToShortString(),
+            )
         }
     }
 }
@@ -522,6 +573,8 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
     val durationMs = LockScreenActivity.durationMs
     val deviceUnlocked = LockScreenActivity.deviceUnlocked
     val pendingNotifications by LockScreenNotificationService.pendingCount.collectAsState()
+    val unlockActionLabel = stringResource(R.string.lock_screen_unlock)
+    val dismissActionLabel = stringResource(R.string.lock_screen_dismiss)
 
     // Shared CPU-blurred dithered ambient backdrop (<3ms on Dispatchers.Default, zero RenderEffect)
     val blurredBackdrop = rememberAmbientBlurredBitmap(
@@ -539,34 +592,54 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
         label = "iosCoverScale",
     )
 
-    var verticalDrag by remember { mutableFloatStateOf(0f) }
     val coverShape = RoundedCornerShape(22.dp)
     val glassCardShape = RoundedCornerShape(28.dp)
+    val scrollState = rememberScrollState()
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onVerticalDrag = { _, amount ->
-                        verticalDrag += amount
-                        when {
-                            verticalDrag < -140f -> {
-                                verticalDrag = 0f
-                                host.requestUnlock()
-                            }
-                            verticalDrag > 160f -> {
-                                verticalDrag = 0f
-                                host.dismissToSystemLockScreen()
-                            }
-                        }
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction(unlockActionLabel) {
+                        host.requestUnlock()
+                        true
                     },
-                    onDragEnd = { verticalDrag = 0f },
-                    onDragCancel = { verticalDrag = 0f },
+                    CustomAccessibilityAction(dismissActionLabel) {
+                        host.dismissToSystemLockScreen()
+                        true
+                    },
                 )
             },
     ) {
+        val layout = lockScreenLayoutMetrics(
+            widthDp = maxWidth.value,
+            heightDp = maxHeight.value,
+            fontScale = LocalDensity.current.fontScale,
+        )
+        // When the content scrolls, vertical drags go to scrollable first, so the swipe
+        // gesture is limited to the top overlay below. Normal screens keep full-screen swipe.
+        var verticalDrag by remember { mutableFloatStateOf(0f) }
+        val swipeModifier = Modifier.pointerInput(host) {
+            detectVerticalDragGestures(
+                onVerticalDrag = { _, amount ->
+                    verticalDrag += amount
+                    when {
+                        verticalDrag < -140f -> {
+                            verticalDrag = 0f
+                            host.requestUnlock()
+                        }
+                        verticalDrag > 160f -> {
+                            verticalDrag = 0f
+                            host.dismissToSystemLockScreen()
+                        }
+                    }
+                },
+                onDragEnd = { verticalDrag = 0f },
+                onDragCancel = { verticalDrag = 0f },
+            )
+        }
         Crossfade(
             targetState = blurredBackdrop,
             animationSpec = tween(420),
@@ -608,6 +681,13 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
+                .then(
+                    if (layout.scrollable) {
+                        Modifier.verticalScroll(scrollState)
+                    } else {
+                        swipeModifier
+                    }
+                )
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp),
@@ -622,7 +702,9 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
             ) { unlocked ->
                 Icon(
                     painter = painterResource(if (unlocked) R.drawable.lock_open else R.drawable.lock),
-                    contentDescription = null,
+                    contentDescription = stringResource(
+                        if (unlocked) R.string.lock_screen_device_unlocked else R.string.lock_screen_device_locked
+                    ),
                     tint = Color.White.copy(alpha = if (unlocked) 0.92f else 0.78f),
                     modifier = Modifier.size(16.dp),
                 )
@@ -645,23 +727,26 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                 text = clock,
                 color = Color.White.copy(alpha = 0.96f),
                 style = TextStyle(
-                    fontSize = 82.sp,
+                    fontSize = layout.clockFontSizeSp.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-2.5).sp,
-                    lineHeight = 86.sp,
+                    lineHeight = layout.clockLineHeightSp.sp,
                     fontFeatureSettings = "tnum",
                 ),
                 textAlign = TextAlign.Center,
                 maxLines = 1,
             )
 
-            Spacer(modifier = Modifier.weight(1f))
+            if (layout.scrollable) {
+                Spacer(modifier = Modifier.height(16.dp))
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
 
             // Hero floating rounded album cover with iOS play/pause spring bounce
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.84f)
-                    .aspectRatio(1f)
+                    .size(layout.coverSizeDp.dp)
                     .graphicsLayer {
                         scaleX = coverScale
                         scaleY = coverScale
@@ -678,6 +763,7 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
+                        onClickLabel = dismissActionLabel,
                         onClick = { host.dismissToSystemLockScreen() },
                     ),
             ) {
@@ -687,14 +773,18 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                             .data(artwork)
                             .size(800, 800)
                             .build(),
-                        contentDescription = null,
+                        contentDescription = stringResource(R.string.album_art),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            if (layout.scrollable) {
+                Spacer(modifier = Modifier.height(16.dp))
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
 
             // Bottom iOS frosted glass Now Playing card
             Column(
@@ -740,7 +830,9 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                             painter = painterResource(
                                 if (liked) R.drawable.favorite else R.drawable.favorite_border,
                             ),
-                            contentDescription = null,
+                            contentDescription = stringResource(
+                                if (liked) R.string.liked else R.string.like
+                            ),
                             tint = if (liked) Color(0xFFFF375F) else Color.White.copy(alpha = 0.85f),
                             modifier = Modifier.size(20.dp),
                         )
@@ -765,7 +857,7 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                     IconButton(onClick = host::previous, modifier = Modifier.size(56.dp)) {
                         Icon(
                             painter = painterResource(R.drawable.apple_skip_previous),
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.previous),
                             tint = Color.White,
                             modifier = Modifier.size(32.dp),
                         )
@@ -783,7 +875,7 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                     IconButton(onClick = host::next, modifier = Modifier.size(56.dp)) {
                         Icon(
                             painter = painterResource(R.drawable.apple_skip_next),
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.next),
                             tint = Color.White,
                             modifier = Modifier.size(32.dp),
                         )
@@ -820,6 +912,7 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
+                                onClickLabel = dismissActionLabel,
                                 onClick = { host.dismissToSystemLockScreen() },
                             )
                             .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -842,6 +935,16 @@ private fun IosLockScreenContent(host: LockScreenActivity) {
                 }
             }
         }
+
+        if (layout.scrollable) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(120.dp)
+                    .then(swipeModifier),
+            )
+        }
     }
 }
 
@@ -854,6 +957,7 @@ private fun IosScrubbableProgress(
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    val progressLabel = stringResource(R.string.lock_screen_progress)
 
     val liveFraction = if (durationMs > 0L) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -879,6 +983,22 @@ private fun IosScrubbableProgress(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(22.dp)
+                .semantics {
+                    contentDescription = progressLabel
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        current = displayedFraction,
+                        range = 0f..1f,
+                    )
+                    setProgress { targetValue ->
+                        if (durationMs > 0L) {
+                            val fraction = targetValue.coerceIn(0f, 1f)
+                            onSeek((fraction * durationMs).toLong())
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
                 .onSizeChanged { size ->
                     if (size.width > 0) trackWidthPx = size.width.toFloat()
                 }

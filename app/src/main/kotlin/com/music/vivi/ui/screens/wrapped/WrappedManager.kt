@@ -71,7 +71,7 @@ class WrappedManager(
             val hideVideos = context.dataStore.get(HideVideoSongsKey, false)
             val cloudRecaps = context.dataStore.get(CloudRecapsKey, false)
             val cacheVersion = MimusicSync.recapCacheVersion.value
-            if (!force && _state.value.period?.key == period.key && _state.value.isDataReady &&
+            if (!cloudRecaps && !force && _state.value.period?.key == period.key && _state.value.isDataReady &&
                 loadedHideVideos == hideVideos && loadedCloudRecaps == cloudRecaps &&
                 loadedRecapCacheVersion == cacheVersion &&
                 (!extended || loadedMembershipRevision == revision)
@@ -79,17 +79,8 @@ class WrappedManager(
             _state.value = WrappedState(period = period, isDataReady = false)
 
             withContext(Dispatchers.IO) {
-                var selection = recapSelector.select(period, hideVideos, detailed = true, useCache = false)
-                val loaded = try {
-                    loadMetrics(period, selection, extended, hideVideos)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (!selection.isCloud) throw e
-                    Timber.tag("WrappedManager").w(e, "Cloud recap tops failed; using local data")
-                    selection = recapSelector.roomSelection(period, hideVideos)
-                    loadMetrics(period, selection, extended, hideVideos)
-                }
+                val selection = recapSelector.select(period, hideVideos, detailed = true)
+                val loaded = loadMetrics(period, selection, extended, hideVideos)
                 val summary = loaded.summary
 
                 val topSongs = loaded.songs
